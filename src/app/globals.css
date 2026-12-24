@@ -136,6 +136,22 @@ button:focus-visible, textarea:focus-visible, a:focus-visible {
 .button-group { display: flex; gap: 9px; }
 .spinner { width: 13px; height: 13px; border: 1.5px solid rgba(255, 255, 255, .4); border-top-color: white; border-radius: 50%; animation: spin .75s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.login-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; background: var(--paper, #f7f6ef); }
+.login-card { width: min(100%, 440px); padding: 42px 40px 34px; border: 1px solid #dce4df; background: #fffefa; box-shadow: 0 18px 55px rgba(30, 58, 49, .08); }
+.login-eyebrow { margin: 0 0 14px; color: #a37f45; font: 10px var(--mono); letter-spacing: .16em; }
+.login-card h1 { margin: 0; color: var(--teal-deep, #204d43); font-size: 30px; font-weight: 600; letter-spacing: .04em; }
+.login-intro { margin: 12px 0 30px; color: var(--ink-soft, #60706c); font-size: 13px; line-height: 1.8; }
+.login-form { display: grid; gap: 10px; }
+.login-form label { margin-top: 8px; color: #344b45; font-size: 12px; font-weight: 700; }
+.login-form input { min-height: 46px; padding: 0 13px; border: 1px solid #cad8cf; border-radius: 0; background: #fbfcf9; color: #253d36; font: inherit; }
+.login-form input:focus { border-color: #6e9b83; outline: 2px solid rgba(110, 155, 131, .16); }
+.login-submit { width: 100%; min-height: 48px; margin-top: 16px; }
+.login-error { margin: 7px 0 0; padding: 10px 12px; border-left: 2px solid #b65950; background: #f8eeeb; color: #773c36; font-size: 12px; }
+.login-footnote { margin: 18px 0 0; color: #86928e; font-size: 10px; line-height: 1.7; }
+.session-logout { position: fixed; z-index: 20; top: 18px; right: max(22px, calc((100vw - 1200px) / 2)); padding: 8px 12px; border: 1px solid #c9d7ce; background: rgba(255, 254, 250, .94); color: #39574c; font: inherit; font-size: 11px; cursor: pointer; }
+.session-logout:hover { background: #edf4ef; }
+@media (max-width: 520px) { .login-card { padding: 34px 24px 28px; } .session-logout { top: 10px; right: 12px; } }
 .error-message { margin: 15px 0 0; padding: 10px 12px; border-left: 2px solid var(--red); background: var(--red-wash); color: #773c36; font-size: 11px; }
 
 .connection-bar { display: flex; align-items: center; gap: 8px; padding: 9px 11px; font-size: 10px; }
