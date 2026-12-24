@@ -359,7 +359,7 @@ export default function Home() {
         />
         <ol className="privacy-flow-steps">
           <li><span>01</span><strong>作業者メモ</strong><small>個人情報を含む原文</small></li>
-          <li><span>02</span><strong>Sensitive Data Protection</strong><small>検査してトークン化</small></li>
+          <li><span>02</span><strong>Sensitive Data Protection</strong><small>個人情報を検出してトークンに置換（マーキング）</small></li>
           <li><span>03</span><strong>Vertex AI</strong><small>置換後の文章で記録書を作成</small></li>
           <li><span>04</span><strong>人が確認・承認</strong><small>承認後にトークンを復元</small></li>
         </ol>

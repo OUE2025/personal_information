@@ -40,6 +40,17 @@ export async function POST(request: Request) {
     if (error instanceof Error && (error.message.startsWith("DLP_") || error.message.startsWith("DLP location"))) {
       return NextResponse.json({ error: "DLP_KMS_KEY_NAMEには projects/.../locations/.../keyRings/.../cryptoKeys/... の完全なCloud KMS鍵名を指定してください。DLP_LOCATIONと鍵のロケーションも一致させてください。" }, { status: 503 });
     }
+    const diagnostic = error instanceof Error ? error as Error & { code?: unknown; status?: unknown } : undefined;
+    const safeMessage = diagnostic?.message
+      ?.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+      .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[REDACTED_JWT]")
+      .slice(0, 300);
+    console.error("[api/deidentify] Sensitive Data Protection request failed", {
+      name: diagnostic?.name ?? "UnknownError",
+      code: typeof diagnostic?.code === "string" ? diagnostic.code : undefined,
+      status: typeof diagnostic?.status === "number" ? diagnostic.status : undefined,
+      message: safeMessage,
+    });
     return NextResponse.json(
       { error: "Sensitive Data ProtectionのOAuth認証または接続に失敗しました。ローカルでは gcloud auth application-default login、VercelではWorkload Identity Federationの設定を確認してください。" },
       { status: 502, headers: { "Cache-Control": "no-store, private" } },
