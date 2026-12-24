@@ -123,3 +123,4 @@ VercelのDeployment Protectionも別途設定します。アプリ内ログイ�
 - [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
 - [VercelのNode.jsバージョン](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)
 - [Vercel Function Region](https://vercel.com/docs/functions/configuring-functions/region)
+
