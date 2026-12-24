@@ -81,6 +81,20 @@ Projectの`Settings` → `Environment Variables`で、必要な項目を登録�
 
 環境変数を保存した後、Productionを再デプロイします。既存のデプロイには追加した環境変数が反映されません。
 
+### 共有ログイン（Production）
+
+アプリ内ログインを使う場合、Projectの`Settings` → `Environment Variables`でProduction向けに次の3項目を追加します。
+
+| 名前 | 設定内容 |
+| --- | --- |
+| `APP_LOGIN_ID` | 共有ログインID（例：`nursing-demo`） |
+| `APP_LOGIN_PASSWORD` | 共有パスワード。十分に長く推測されにくい値を設定し、Secretとして登録 |
+| `APP_SESSION_SECRET` | セッション署名用のランダム値。32文字以上。Secretとして登録 |
+
+PowerShellで署名用の値を作る場合：`[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))`
+
+3項目を保存したらProductionを再デプロイします。未設定・署名鍵が短い場合は、ログインを通さずAPIを利用できない状態になります。ログイン後のセッションCookieはHttpOnly・Secure（本番）・SameSite Strictで、7日後に失効します。IDとパスワードは1組を共有する方式です。共有パスワードは利用者間で個別管理できないため、変更した場合は全員に新しい値を安全な方法で案内してください。
+
 ## 4. 公開前の確認
 
 1. ProjectのDeployment ProtectionがProductionを含む`All Deployments`になっていることを確認します。
@@ -88,7 +102,7 @@ Projectの`Settings` → `Environment Variables`で、必要な項目を登録�
 3. 架空メモだけを使ってマスキング、記録書生成、復元まで確認します。
 4. VercelのFunctionsログで認証失敗・タイムアウトを確認します。入力本文やAPIキーをログへ貼らないでください。
 
-このアプリにはログイン機能がありません。Vercel Authenticationを`Standard Protection`にするとProduction URLが一般公開されます。一般公開のまま実情報を扱う構成にはしないでください。共有する場合は、閲覧者をVercel Teamへ追加してAll Deploymentsの保護下で案内します。誰でもアクセスできる公開サイトにする場合は、別途アプリ利用者の認証とAPI悪用対策を設計してから切り替えてください。
+VercelのDeployment Protectionも別途設定します。アプリ内ログインは共有ID・パスワードによるアクセス制限であり、個人単位の利用者識別や監査証跡を提供しません。実在する個人情報を扱う場合は組織の認証・監査要件も確認してください。
 
 ## 5. 以後の更新
 
@@ -101,3 +115,4 @@ Projectの`Settings` → `Environment Variables`で、必要な項目を登録�
 - [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
 - [VercelのNode.jsバージョン](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)
 - [Vercel Function Region](https://vercel.com/docs/functions/configuring-functions/region)
+
