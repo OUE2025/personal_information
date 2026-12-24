@@ -176,3 +176,5 @@ npm run build
 - [Google Gen AI SDK](https://docs.cloud.google.com/gemini/platform/models/sdks)
 - [仕様案](./仕様案.md)
 - [実装計画](./実装計画.md)
+
+Vercelプロジェクトの初期設定、環境変数、Deployment Protectionの手順は[VERCEL_SETUP.md](./VERCEL_SETUP.md)を参照してください。
