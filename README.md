@@ -14,6 +14,10 @@
 
 ## 実装方法
 
+### 共有ログイン
+
+アプリ画面とAPIは共有ID・パスワードで保護されます。`APP_LOGIN_ID`、`APP_LOGIN_PASSWORD`、32文字以上の`APP_SESSION_SECRET`を環境変数へ設定してください。ログインセッションは署名付きHttpOnly Cookieで管理し、7日後に失効します。Production環境の設定手順は[VERCEL_SETUP.md](./VERCEL_SETUP.md)を参照してください。
+
 ### アプリ内の処理
 
 | 段階 | 実装 | 内容 |
@@ -178,3 +182,4 @@ npm run build
 - [実装計画](./実装計画.md)
 
 Vercelプロジェクトの初期設定、環境変数、Deployment Protectionの手順は[VERCEL_SETUP.md](./VERCEL_SETUP.md)を参照してください。
+
