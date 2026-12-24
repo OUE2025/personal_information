@@ -91,7 +91,15 @@ Projectの`Settings` → `Environment Variables`で、必要な項目を登録�
 | `APP_LOGIN_PASSWORD` | 共有パスワード。十分に長く推測されにくい値を設定し、Secretとして登録 |
 | `APP_SESSION_SECRET` | セッション署名用のランダム値。32文字以上。Secretとして登録 |
 
-PowerShellで署名用の値を作る場合：`[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))`
+Windows PowerShellで署名用の値を作る場合は、次を1行ずつ実行します（PowerShell 5.1でも使える方法です）。最後に表示された文字列を`APP_SESSION_SECRET`へ設定します。
+
+```powershell
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = New-Object byte[] 48
+$rng.GetBytes($bytes)
+[Convert]::ToBase64String($bytes)
+$rng.Dispose()
+```
 
 3項目を保存したらProductionを再デプロイします。未設定・署名鍵が短い場合は、ログインを通さずAPIを利用できない状態になります。ログイン後のセッションCookieはHttpOnly・Secure（本番）・SameSite Strictで、7日後に失効します。IDとパスワードは1組を共有する方式です。共有パスワードは利用者間で個別管理できないため、変更した場合は全員に新しい値を安全な方法で案内してください。
 
