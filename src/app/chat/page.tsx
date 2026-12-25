@@ -2,9 +2,11 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { RegisteredNamesMenu } from "@/components/registered-names-menu";
+import type { VertexChatModel } from "@/lib/vertex-chat";
 
-type Message = { role: "user" | "model"; text: string };
-type Status = { vertexConfigured?: boolean };
+type Message = { role: "user" | "model"; text: string; modelName?: string };
+type ModelList = { configured?: boolean; models?: VertexChatModel[]; defaultModel?: string; error?: string };
 
 const starters = [
   "訪問看護記録の書き方で、観察と評価を分けるコツを教えて",
@@ -17,23 +19,39 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState<Status>({});
+  const [modelList, setModelList] = useState<ModelList | null>(null);
+  const [modelId, setModelId] = useState("");
+  const [modelLoadAttempt, setModelLoadAttempt] = useState(0);
+  const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    fetch("/api/status", { cache: "no-store" })
-      .then((response) => response.json() as Promise<Status>)
-      .then(setStatus)
-      .catch(() => undefined);
-  }, []);
+    const controller = new AbortController();
+    fetch("/api/chat", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.json() as Promise<ModelList>)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setModelList(result);
+        setModelId((current) => result.models?.some(({ id }) => id === current) ? current : result.defaultModel ?? "");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setModelList({ error: "モデル一覧を取得できませんでした。" });
+      });
+    return () => controller.abort();
+  }, [modelLoadAttempt]);
+
+  function reloadModels() {
+    setModelList(null);
+    setModelLoadAttempt((attempt) => attempt + 1);
+  }
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, sending]);
 
   async function send(event?: FormEvent, preset?: string) {
     event?.preventDefault();
     const text = (preset ?? input).trim();
-    if (!text || sending) return;
+    if (!text || sending || !selectedModel) return;
     const nextMessages: Message[] = [...messages, { role: "user", text }];
     if (nextMessages.length > 40) {
       setError("この会話の上限です。「新しい会話」から続けてください。");
@@ -47,12 +65,14 @@ export default function ChatPage() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMessages }),
+        body: JSON.stringify({ messages: nextMessages, model: selectedModel.id }),
       });
       const result = await response.json() as { reply?: string; error?: string };
       if (!response.ok || !result.reply) throw new Error(result.error || "返答を受け取れませんでした。");
-      setMessages([...nextMessages, { role: "model", text: result.reply }]);
+      setMessages([...nextMessages, { role: "model", text: result.reply, modelName: selectedModel.name }]);
     } catch (cause) {
+      setMessages(messages);
+      setInput(text);
       setError(cause instanceof Error ? cause.message : "Vertex AIへ接続できませんでした。");
     } finally {
       setSending(false);
@@ -76,6 +96,8 @@ export default function ChatPage() {
         </Link>
         <nav className="chat-nav" aria-label="ページ">
           <span className="chat-nav-current">Vertex AI チャット</span>
+          <RegisteredNamesMenu />
+          <Link href="/file-mask">ファイルをマスキング ↗</Link>
           <Link href="/">記録書作成デモへ <span aria-hidden="true">↗</span></Link>
         </nav>
       </header>
@@ -87,13 +109,19 @@ export default function ChatPage() {
             <h1>Vertex AIとチャット</h1>
             <p className="intro-lede">メッセージを送り、会話の流れを確認するシンプルなデモです。</p>
           </div>
-          <span className={`chat-status ${status.vertexConfigured ? "connected" : "not-connected"}`}>
-            <i />{status.vertexConfigured ? "Vertex AI 設定済み" : "Vertex AI 未設定"}
-          </span>
         </div>
       </section>
 
       <section className="chat-workspace" aria-label="Vertex AIチャット">
+        <div className="chat-model-picker">
+          <label htmlFor="chat-model">使用モデル</label>
+          <select id="chat-model" value={selectedModel?.id ?? ""} onChange={(event) => setModelId(event.target.value)} disabled={sending || !modelList?.models?.length}>
+            {!modelList?.models?.length && <option value="">{modelList ? "選択できるモデルなし" : "モデルを確認中…"}</option>}
+            {modelList?.models?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          {modelList && <button className="chat-clear" type="button" onClick={reloadModels} disabled={sending}>一覧を再読み込み</button>}
+          {modelList?.error && <p className="error-message" role="alert">{modelList.error}</p>}
+        </div>
         <div className="chat-transcript" aria-live="polite">
           {messages.length === 0 ? (
             <div className="chat-empty">
@@ -101,7 +129,7 @@ export default function ChatPage() {
               <h2>何を聞いてみますか？</h2>
               <p>下の入力欄からメッセージを送ると、Vertex AIが返答します。</p>
               <div className="chat-starters">
-                {starters.map((starter) => <button type="button" key={starter} onClick={() => void send(undefined, starter)} disabled={sending}>{starter}<span aria-hidden="true">→</span></button>)}
+                {starters.map((starter) => <button type="button" key={starter} onClick={() => void send(undefined, starter)} disabled={sending || !selectedModel}>{starter}<span aria-hidden="true">→</span></button>)}
               </div>
             </div>
           ) : (
@@ -110,7 +138,7 @@ export default function ChatPage() {
                 <article className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
                   <div className="chat-avatar" aria-hidden="true">{message.role === "user" ? "作" : "AI"}</div>
                   <div className="chat-message-body">
-                    <p className="chat-speaker">{message.role === "user" ? "あなた" : "Vertex AI"}</p>
+                    <p className="chat-speaker">{message.role === "user" ? "あなた" : message.modelName ?? "Vertex AI"}</p>
                     <div className="chat-bubble">{message.text}</div>
                   </div>
                 </article>
@@ -138,7 +166,7 @@ export default function ChatPage() {
             />
             <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
               {messages.length > 0 && <button className="chat-clear" type="button" onClick={startNewChat} disabled={sending}>新しい会話</button>}
-              <button className="button button-primary chat-send" type="submit" disabled={sending || !input.trim()}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
+              <button className="button button-primary chat-send" type="submit" disabled={sending || !input.trim() || !selectedModel}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
             </div></div>
           </form>
           <p className="chat-footnote">会話はこの画面を開いている間だけ保持されます。Vertex AIの利用条件・データ取扱いはGoogle Cloudの設定に従います。</p>

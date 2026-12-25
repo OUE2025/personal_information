@@ -1,14 +1,37 @@
-import { GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
+import { availableVertexChatModels, createVertexChatClient, preferredVertexChatModel } from "@/lib/vertex-chat";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type ChatMessage = { role: "user" | "model"; text: string };
 
+const headers = { "Cache-Control": "no-store, private" };
+const configurationError = "VERTEX_AI_API_KEYとGOOGLE_CLOUD_PROJECTを設定してください。";
+
+export async function GET() {
+  try {
+    const ai = createVertexChatClient();
+    if (!ai) return NextResponse.json({ configured: false, error: configurationError }, { status: 503, headers });
+
+    const models = await availableVertexChatModels(ai, true);
+    if (!models.length) {
+      return NextResponse.json(
+        { configured: true, error: "利用できるモデルを確認できませんでした。Vertex AIの設定を確認するか、再読み込みしてください。" },
+        { status: 502, headers },
+      );
+    }
+    const preferred = preferredVertexChatModel();
+    const defaultModel = models.find(({ id }) => id === preferred)?.id ?? models[0].id;
+    return NextResponse.json({ configured: true, models, defaultModel }, { headers });
+  } catch {
+    return NextResponse.json({ error: "Vertex AIのモデル一覧を取得できませんでした。" }, { status: 502, headers });
+  }
+}
+
 export async function POST(request: Request) {
   try {
-    const body = await request.json() as { messages?: unknown };
+    const body = await request.json() as { messages?: unknown; model?: unknown };
     if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 40) {
       return NextResponse.json({ error: "会話の内容を確認してください（1〜40件）。" }, { status: 400 });
     }
@@ -32,19 +55,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "最後のメッセージを確認してください。" }, { status: 400 });
     }
 
-    const apiKey = process.env.VERTEX_AI_API_KEY;
-    const project = process.env.GOOGLE_CLOUD_PROJECT;
-    if (!apiKey || !project) {
-      return NextResponse.json({ error: "VERTEX_AI_API_KEYとGOOGLE_CLOUD_PROJECTを設定してください。" }, { status: 503 });
+    const ai = createVertexChatClient();
+    if (!ai) return NextResponse.json({ error: configurationError }, { status: 503, headers });
+
+    let model = preferredVertexChatModel();
+    if (body.model !== undefined) {
+      const selected = body.model;
+      if (typeof selected !== "string" || !(await availableVertexChatModels(ai)).some(({ id }) => id === selected)) {
+        return NextResponse.json({ error: "このモデルは選択できません。モデル一覧を再読み込みしてください。" }, { status: 400, headers });
+      }
+      model = selected;
     }
-    const ai = new GoogleGenAI({
-      vertexai: true,
-      apiKey,
-      project,
-      location: process.env.GOOGLE_CLOUD_LOCATION || "asia-northeast1",
-    });
     const response = await ai.models.generateContent({
-      model: process.env.VERTEX_AI_MODEL || "gemini-3.8-flash",
+      model,
       contents: messages.map(({ role, text }) => ({ role, parts: [{ text }] })),
       config: { maxOutputTokens: 4096 },
     });

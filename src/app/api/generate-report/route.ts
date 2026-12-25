@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
 import { DlpRequestError, maskBeforeGeneration, protectSurrogateTokensForModel } from "@/lib/pii";
 import type { ReportDrafts } from "@/lib/sample";
+import { validateRegisteredNames } from "@/lib/registered-names";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,9 @@ function makeDemoReports(text: string): Omit<ReportDrafts, "mode"> {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { text?: unknown; humanReviewed?: unknown };
+    const body = (await request.json()) as { text?: unknown; humanReviewed?: unknown; registeredNames?: unknown };
+    const registeredNames = validateRegisteredNames(body.registeredNames);
+    if (!registeredNames) return NextResponse.json({ error: "登録氏名の内容を確認してください。" }, { status: 400 });
     if (typeof body.text !== "string" || body.text.trim().length === 0) {
       return NextResponse.json({ error: "確認済みのメモを入力してください。" }, { status: 400 });
     }
@@ -52,7 +55,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "メモは20,000文字以内で入力してください。" }, { status: 413 });
     }
 
-    const finalMasking = await maskBeforeGeneration(body.text);
+    const finalMasking = await maskBeforeGeneration(body.text, registeredNames);
     const protectedText = finalMasking.maskedText;
     const apiKey = process.env.VERTEX_AI_API_KEY;
     if (!apiKey) {

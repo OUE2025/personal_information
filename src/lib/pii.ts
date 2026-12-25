@@ -2,7 +2,32 @@ import { ExternalAccountClient, GoogleAuth } from "google-auth-library";
 import { getVercelOidcToken } from "@vercel/oidc";
 import type { Finding } from "@/lib/sample";
 
-export const infoTypeNames = ["PERSON_NAME", "DATE_OF_BIRTH", "PHONE_NUMBER", "EMAIL_ADDRESS", "STREET_ADDRESS", "ORGANIZATION_NAME"] as const;
+export const infoTypeNames = [
+  "PERSON_NAME", "DATE_OF_BIRTH", "PHONE_NUMBER", "EMAIL_ADDRESS", "STREET_ADDRESS", "ORGANIZATION_NAME",
+  "JAPAN_BANK_ACCOUNT", "JAPAN_INDIVIDUAL_NUMBER", "CREDIT_CARD_NUMBER",
+] as const;
+const customInfoTypeNames = [
+  "JP_PHONE_CUSTOM", "JP_POSTAL_CODE", "JP_WAREKI_DATE", "JP_BANK_7DIGITS", "JP_NAME_HONORIFIC", "REGISTERED_NAMES",
+] as const;
+const REQUIRED_INFO_TYPES = ["JAPAN_BANK_ACCOUNT", "JAPAN_INDIVIDUAL_NUMBER", "CREDIT_CARD_NUMBER"] as const;
+const SURROGATE_NAMES: Record<string, string> = {
+  JP_PHONE_CUSTOM: "PHONE_NUMBER_TOKEN",
+  JP_POSTAL_CODE: "STREET_ADDRESS_TOKEN",
+  JP_WAREKI_DATE: "DATE_OF_BIRTH_TOKEN",
+  JP_BANK_7DIGITS: "BANK_ACCOUNT_TOKEN",
+  JAPAN_BANK_ACCOUNT: "BANK_ACCOUNT_TOKEN",
+  JP_NAME_HONORIFIC: "PERSON_NAME_TOKEN",
+  REGISTERED_NAMES: "PERSON_NAME_TOKEN",
+  REGISTERED_SINGLE_CHARACTER_NAMES: "PERSON_NAME_TOKEN",
+  JAPAN_INDIVIDUAL_NUMBER: "JAPAN_INDIVIDUAL_NUMBER_TOKEN",
+  CREDIT_CARD_NUMBER: "CREDIT_CARD_NUMBER_TOKEN",
+};
+type CustomInfoTypeConfig = {
+  infoType: { name: string };
+  likelihood: string;
+  regex?: { pattern: string; groupIndexes?: number[] };
+  dictionary?: { wordList: { words: string[] } };
+};
 export type DemoReplacement = { token: string; value: string };
 
 type InspectResponse = { result?: { findings?: Array<{ infoType?: { name?: string }; likelihood?: string }> } };
@@ -101,7 +126,72 @@ async function getDlpAuthClient() {
 }
 
 function infoTypes() {
-  return (process.env.DLP_INFO_TYPES ?? infoTypeNames.join(",")).split(",").map((name) => name.trim()).filter(Boolean);
+  const configured = (process.env.DLP_INFO_TYPES ?? infoTypeNames.join(",")).split(",").map((name) => name.trim()).filter(Boolean);
+  return [...new Set([...configured, ...REQUIRED_INFO_TYPES])].filter((name) => !customInfoTypeNames.includes(name as typeof customInfoTypeNames[number]));
+}
+function detectorNames(registeredNames: string[]) {
+  return [...new Set([...infoTypes(), ...customInfoTypes(registeredNames).map(({ infoType }) => infoType.name)])];
+}
+function surrogateName(infoType: string) {
+  return SURROGATE_NAMES[infoType] ?? `${infoType}_TOKEN`;
+}
+function customInfoTypes(registeredNames: string[]) {
+  const dictionaryNames = registeredNames.filter((name) => name.replace(/[^\p{L}\p{N}]/gu, "").length >= 2);
+  const singleCharacterNames = registeredNames.filter((name) => name.replace(/[^\p{L}\p{N}]/gu, "").length === 1);
+  const custom: CustomInfoTypeConfig[] = [
+    {
+      infoType: { name: "JP_PHONE_CUSTOM" },
+      regex: { pattern: "0[789]0-?\\d{4}-?\\d{4}|0\\d{1,4}-\\d{1,4}-\\d{3,4}" },
+      likelihood: "VERY_LIKELY",
+    },
+    { infoType: { name: "JP_POSTAL_CODE" }, regex: { pattern: "〒?\\d{3}-\\d{4}" }, likelihood: "LIKELY" },
+    {
+      infoType: { name: "JP_WAREKI_DATE" },
+      regex: { pattern: "(?:明治|大正|昭和|平成|令和|[MTSHR])\\s*(?:元|\\d{1,2})[年./-]\\s*\\d{1,2}[月./-]\\s*\\d{1,2}日?" },
+      likelihood: "UNLIKELY",
+    },
+    { infoType: { name: "JP_BANK_7DIGITS" }, regex: { pattern: "\\b\\d{7}\\b" }, likelihood: "UNLIKELY" },
+    {
+      infoType: { name: "JP_NAME_HONORIFIC" },
+      regex: { pattern: "([ァ-ヶー]{2,10}|[一-龥]{1,4})(?:様|さん)", groupIndexes: [1] },
+      likelihood: "LIKELY",
+    },
+  ];
+  if (dictionaryNames.length) {
+    custom.push({
+      infoType: { name: "REGISTERED_NAMES" },
+      dictionary: { wordList: { words: dictionaryNames } },
+      likelihood: "VERY_LIKELY",
+    });
+  }
+  if (singleCharacterNames.length) {
+    const alternatives = singleCharacterNames.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    custom.push({
+      infoType: { name: "REGISTERED_SINGLE_CHARACTER_NAMES" },
+      regex: {
+        pattern: `(?:氏名|利用者|担当者|看護師|家族|主介護者|主治医)\\s*[:：]?\\s*(${alternatives})(?:さん|様)?(?:$|[\\s　、。，．;；:：])|(?:^|[\\s　、。，．;；:：])(${alternatives})(?:さん|様)`,
+        groupIndexes: [1, 2],
+      },
+      likelihood: "VERY_LIKELY",
+    });
+  }
+  return custom;
+}
+function inspectionRuleSet() {
+  return [
+    {
+      infoTypes: [{ name: "JP_WAREKI_DATE" }],
+      rules: [{ hotwordRule: { hotwordRegex: { pattern: "生年月日|誕生|生まれ|DOB" }, proximity: { windowBefore: 20, windowAfter: 10 }, likelihoodAdjustment: { fixedLikelihood: "VERY_LIKELY" } } }],
+    },
+    {
+      infoTypes: [{ name: "JP_BANK_7DIGITS" }],
+      rules: [{ hotwordRule: { hotwordRegex: { pattern: "口座|普通|当座|貯蓄|支店|銀行|信用金庫" }, proximity: { windowBefore: 30, windowAfter: 10 }, likelihoodAdjustment: { fixedLikelihood: "VERY_LIKELY" } } }],
+    },
+    {
+      infoTypes: [{ name: "JP_NAME_HONORIFIC" }],
+      rules: [{ exclusionRule: { matchingType: "MATCHING_TYPE_FULL_MATCH", regex: { pattern: "^(皆|奥|客|苦労|医者|看護師)$" } } }],
+    },
+  ];
 }
 function cryptoKey() {
   const wrappedKey = process.env.DLP_KMS_WRAPPED_KEY_B64?.trim();
@@ -128,21 +218,33 @@ function reversibleDlpConfigured(): boolean {
   if (hasWrappedKey !== hasKeyName) throw new Error("Both DLP_KMS_WRAPPED_KEY_B64 and DLP_KMS_KEY_NAME must be configured");
   return hasWrappedKey && hasKeyName;
 }
-function inspectConfig(withFindingsLimit = true) {
-  const config = { infoTypes: infoTypes().map((name) => ({ name })), minLikelihood: process.env.DLP_MIN_LIKELIHOOD || "POSSIBLE", includeQuote: false };
+function inspectConfig(registeredNames: string[], withFindingsLimit = true) {
+  const config = {
+    infoTypes: infoTypes().map((name) => ({ name })),
+    customInfoTypes: customInfoTypes(registeredNames),
+    ruleSet: inspectionRuleSet(),
+    minLikelihood: process.env.DLP_MIN_LIKELIHOOD || "POSSIBLE",
+    includeQuote: false,
+  };
   return withFindingsLimit ? { ...config, limits: { maxFindingsPerRequest: 250 } } : config;
 }
-function deidentifyInspectConfig() {
-  return inspectConfig(false);
+function deidentifyInspectConfig(registeredNames: string[]) {
+  return inspectConfig(registeredNames, false);
 }
 function cryptoTransformations(names: string[]) {
-  return { infoTypeTransformations: { transformations: names.map((name) => ({
-    infoTypes: [{ name }],
-    primitiveTransformation: { cryptoDeterministicConfig: { cryptoKey: cryptoKey(), surrogateInfoType: { name: `${name}_TOKEN` } } },
+  const infoTypesBySurrogate = new Map<string, string[]>();
+  for (const name of new Set(names)) {
+    const surrogate = surrogateName(name);
+    infoTypesBySurrogate.set(surrogate, [...(infoTypesBySurrogate.get(surrogate) ?? []), name]);
+  }
+  const key = cryptoKey();
+  return { infoTypeTransformations: { transformations: [...infoTypesBySurrogate.entries()].map(([surrogate, infoTypeNames]) => ({
+    infoTypes: infoTypeNames.map((name) => ({ name })),
+    primitiveTransformation: { cryptoDeterministicConfig: { cryptoKey: key, surrogateInfoType: { name: surrogate } } },
   })) } };
 }
 
-export async function inspectAndDeidentify(text: string): Promise<{
+export async function inspectAndDeidentify(text: string, registeredNames: string[] = []): Promise<{
   maskedText: string; findings: Finding[]; mode: "demo" | "google-cloud"; demoReplacements?: DemoReplacement[];
 }> {
   if (!reversibleDlpConfigured()) {
@@ -150,7 +252,7 @@ export async function inspectAndDeidentify(text: string): Promise<{
     return { ...demo, mode: "demo" };
   }
   cryptoKey();
-  const config = inspectConfig();
+  const config = inspectConfig(registeredNames);
   const inspected = await dlpPost<InspectResponse>("inspect", { item: { value: text }, inspectConfig: config });
   const counts = new Map<string, { count: number; likelihood?: string }>();
   for (const finding of inspected.result?.findings ?? []) {
@@ -159,8 +261,8 @@ export async function inspectAndDeidentify(text: string): Promise<{
     const current = counts.get(name) ?? { count: 0, likelihood: finding.likelihood };
     current.count += 1; current.likelihood = finding.likelihood ?? current.likelihood; counts.set(name, current);
   }
-  const names = config.infoTypes.map(({ name }) => name);
-  const result = await dlpPost<ItemResponse>("deidentify", { item: { value: text }, inspectConfig: deidentifyInspectConfig(), deidentifyConfig: cryptoTransformations(names) });
+  const names = detectorNames(registeredNames);
+  const result = await dlpPost<ItemResponse>("deidentify", { item: { value: text }, inspectConfig: deidentifyInspectConfig(registeredNames), deidentifyConfig: cryptoTransformations(names) });
   return { maskedText: result.item?.value ?? text, findings: [...counts.entries()].map(([infoType, value]) => ({ infoType, ...value })), mode: "google-cloud" };
 }
 
@@ -173,7 +275,7 @@ export async function remaskSelectedText(text: string, start: number, end: numbe
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) {
     throw new Error("選択範囲を確認してください。");
   }
-  if (!infoTypes().includes(infoType)) throw new Error("選択した個人情報の種類はDLP_INFO_TYPESに登録されていません。");
+  if (!detectorNames([]).includes(infoType)) throw new Error("選択した個人情報の種類はDLP_INFO_TYPESまたはカスタム検出器に登録されていません。");
   const selected = text.slice(start, end);
   if (!selected.trim() || selected.length > 500 || /[\r\n]/.test(selected)) {
     throw new Error("個人情報の値だけを選択してください（500文字以内・改行なし）。");
@@ -210,20 +312,19 @@ export async function remaskSelectedText(text: string, start: number, end: numbe
   return { maskedText: `${text.slice(0, start)}${maskedSelection}${text.slice(end)}`, infoType, mode: "google-cloud" };
 }
 
-export async function maskBeforeGeneration(text: string): Promise<{ maskedText: string; demoReplacements?: DemoReplacement[] }> {
+export async function maskBeforeGeneration(text: string, registeredNames: string[] = []): Promise<{ maskedText: string; demoReplacements?: DemoReplacement[] }> {
   const protectedText = protectExistingTokensForDlp(text);
   if (!reversibleDlpConfigured()) {
     const demo = demoMask(protectedText.text);
     return { maskedText: protectedText.restore(demo.maskedText), demoReplacements: demo.demoReplacements };
   }
-  const config = inspectConfig();
-  const result = await dlpPost<ItemResponse>("deidentify", { item: { value: protectedText.text }, inspectConfig: deidentifyInspectConfig(), deidentifyConfig: cryptoTransformations(config.infoTypes.map(({ name }) => name)) });
+  const result = await dlpPost<ItemResponse>("deidentify", { item: { value: protectedText.text }, inspectConfig: deidentifyInspectConfig(registeredNames), deidentifyConfig: cryptoTransformations(detectorNames(registeredNames)) });
   return { maskedText: protectedText.restore(result.item?.value ?? protectedText.text) };
 }
 
 export async function reidentify(text: string): Promise<string> {
-  const names = infoTypes();
-  const surrogateNames = names.map((name) => `${name}_TOKEN`);
+  const names = detectorNames([]);
+  const surrogateNames = [...new Set(names.map(surrogateName))];
   const reidentifyConfig = { infoTypeTransformations: { transformations: surrogateNames.map((name) => ({
     infoTypes: [{ name }],
     primitiveTransformation: { cryptoDeterministicConfig: { cryptoKey: cryptoKey(), surrogateInfoType: { name } } },
@@ -251,9 +352,9 @@ export async function reidentify(text: string): Promise<string> {
   }
 }
 
-const surrogateTokenPattern = /[A-Z_]+_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z_]+_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)/g;
-const generatedSurrogateTokenPattern = /\\?[A-Z_]+_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z_]+_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)/g;
-const protectedTokenPattern = /[A-Z_]+_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z_]+_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)|\[DEMO_[A-Z0-9_]+_\d+\]/g;
+const surrogateTokenPattern = /[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)/g;
+const generatedSurrogateTokenPattern = /\\?[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)/g;
+const protectedTokenPattern = /[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)|\[DEMO_[A-Z0-9_]+_\d+\]/g;
 function protectExistingTokensForDlp(text: string): { text: string; restore: (maskedText: string) => string } {
   const protectedTokens = new Map<string, string>();
   let nextToken = 1;
@@ -314,7 +415,7 @@ export function retainKnownSurrogateTokens(text: string, sourceText: string): st
     return tokensByCiphertext.get(token.slice(token.indexOf(":") + 1)) ?? "【復元できないマスキングトークン・要確認】";
   });
   return sanitized.replace(
-    /(?:【復元できないマスキングトークン・要確認】\s*)+(?=[A-Z_]+_TOKEN\(\d+\):[A-Za-z0-9+/=]+)/g,
+    /(?:【復元できないマスキングトークン・要確認】\s*)+(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+)/g,
     "",
   );
 }

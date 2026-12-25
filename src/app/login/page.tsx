@@ -52,7 +52,7 @@ export default function LoginPage() {
             {!busy && <span aria-hidden="true">→</span>}
           </button>
         </form>
-        <p className="login-footnote">認証後のセッションは7日間有効です。</p>
+        <p className="login-footnote">認証後のセッションは3時間有効です。</p>
       </section>
     </main>
   );

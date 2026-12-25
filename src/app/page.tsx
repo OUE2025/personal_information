@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { sampleMemo, type DeidentifyResult, type ReportDrafts } from "@/lib/sample";
+import { RegisteredNamesMenu } from "@/components/registered-names-menu";
+import { readRegisteredNamesFromBrowser } from "@/lib/registered-names";
 
 const steps = [
   { number: 1, label: "メモを入力", short: "入力" },
@@ -44,7 +46,7 @@ type ApiStatus = { dlpConfigured: boolean; vertexConfigured: boolean };
 type ReviewSelection = { start: number; end: number };
 type ReviewSegment = { displayStart: number; displayEnd: number; sourceStart: number; sourceEnd: number; token: boolean };
 function makeHumanReviewText(sourceText: string): { text: string; segments: ReviewSegment[] } {
-  const tokenPattern = /[A-Z_]+_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z_]+_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)|\[DEMO_[A-Z0-9_]+_\d+\]/g;
+  const tokenPattern = /[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)|\[DEMO_[A-Z0-9_]+_\d+\]/g;
   const segments: ReviewSegment[] = [];
   let text = "";
   let sourceCursor = 0;
@@ -89,6 +91,9 @@ const reviewInfoTypes = [
   { name: "DATE_OF_BIRTH", label: "生年月日・日付", guidance: "生年月日や個人を特定しうる日付として選択範囲を再マスキングします。" },
   { name: "EMAIL_ADDRESS", label: "メールアドレス", guidance: "選択範囲をメールアドレスとして再マスキングします。" },
   { name: "ORGANIZATION_NAME", label: "勤務先・施設名", guidance: "病院、施設、勤務先などの名称として再マスキングします。" },
+  { name: "JAPAN_BANK_ACCOUNT", label: "銀行口座番号", guidance: "選択範囲を日本の銀行口座番号として再マスキングします。" },
+  { name: "JAPAN_INDIVIDUAL_NUMBER", label: "マイナンバー", guidance: "選択範囲をマイナンバーとして再マスキングします。" },
+  { name: "CREDIT_CARD_NUMBER", label: "クレジットカード番号", guidance: "選択範囲をクレジットカード番号として再マスキングします。" },
   { name: "OTHER", label: "その他", guidance: "分類できない情報は、DLPでの再マスキングではなく削除して「未記載」にしてください。" },
 ];
 
@@ -140,6 +145,7 @@ export default function Home() {
   }, [drafts, finalDrafts, step]);
 
   async function processMasking() {
+    const currentRegisteredNames = readRegisteredNamesFromBrowser();
     setMasking(true);
     setMaskError("");
     setDrafts(null);
@@ -151,7 +157,7 @@ export default function Home() {
       const response = await fetch("/api/deidentify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: memo }),
+        body: JSON.stringify({ text: memo, registeredNames: currentRegisteredNames }),
       });
       if (!response.ok) throw new Error(await readError(response, "マスキングに失敗しました。"));
       const result = (await response.json()) as DeidentifyResult;
@@ -187,13 +193,14 @@ export default function Home() {
 
   async function generate() {
     if (!maskResult || !humanReviewed || reviewSelection) return;
+    const currentRegisteredNames = readRegisteredNamesFromBrowser();
     setGenerating(true);
     setGenerateError("");
     try {
       const response = await fetch("/api/generate-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: maskResult.maskedText, humanReviewed: true }),
+        body: JSON.stringify({ text: maskResult.maskedText, humanReviewed: true, registeredNames: currentRegisteredNames }),
       });
       if (!response.ok) throw new Error(await readError(response, "草案を作成できませんでした。"));
       const result = (await response.json()) as ReportDrafts;
@@ -323,6 +330,8 @@ export default function Home() {
           <span className="brand-text"><strong>訪問看護</strong><small>記録の下書き支援</small></span>
         </a>
         <div className="topbar-meta">
+          <RegisteredNamesMenu />
+          <a className="chat-demo-link" href="/file-mask">ファイルをマスキング <span aria-hidden="true">↗</span></a>
           <a className="chat-demo-link" href="/chat">Vertex AIチャット <span aria-hidden="true">↗</span></a>
           <span className="privacy-chip"><span className="privacy-dot" />架空データの検証用</span>
           <span className="version-note">TEXT → MASK → DRAFT</span>

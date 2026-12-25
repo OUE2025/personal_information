@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "visit_report_session";
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 3;
 
 export function isLoginConfigured(): boolean {
   return Boolean(
@@ -30,19 +30,22 @@ export function credentialsMatch(id: string, password: string): boolean {
 
 export function createSessionToken(now = Date.now()): string {
   const expiresAt = Math.floor(now / 1000) + SESSION_MAX_AGE_SECONDS;
-  const payload = String(expiresAt);
+  // Version the payload so sessions created with the previous 7-day lifetime
+  // are rejected after this change is deployed.
+  const payload = `v2.${expiresAt}`;
   const signature = digest(payload).toString("base64url");
   return `${payload}.${signature}`;
 }
 
 export function isValidSessionToken(token: string | undefined, now = Date.now()): boolean {
   if (!token || !isLoginConfigured()) return false;
-  const [payload, signature, extra] = token.split(".");
-  if (!payload || !signature || extra !== undefined || !/^\d+$/.test(payload)) return false;
+  const [version, expiry, signature, extra] = token.split(".");
+  if (version !== "v2" || !expiry || !signature || extra !== undefined || !/^\d+$/.test(expiry)) return false;
 
-  const expiresAt = Number(payload);
+  const expiresAt = Number(expiry);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= Math.floor(now / 1000)) return false;
 
+  const payload = `${version}.${expiry}`;
   const expected = digest(payload);
   let received: Buffer;
   try {

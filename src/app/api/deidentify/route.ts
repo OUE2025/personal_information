@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { DlpRequestError, inspectAndDeidentify } from "@/lib/pii";
+import { validateRegisteredNames } from "@/lib/registered-names";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { text?: unknown };
+    const body = (await request.json()) as { text?: unknown; registeredNames?: unknown };
+    const registeredNames = validateRegisteredNames(body.registeredNames);
+    if (!registeredNames) return NextResponse.json({ error: "登録氏名の内容を確認してください。" }, { status: 400 });
     if (typeof body.text !== "string" || body.text.trim().length === 0) {
       return NextResponse.json({ error: "メモを入力してください。" }, { status: 400 });
     }
@@ -14,7 +17,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "メモは20,000文字以内で入力してください。" }, { status: 413 });
     }
 
-    const result = await inspectAndDeidentify(body.text);
+    const result = await inspectAndDeidentify(body.text, registeredNames);
     return NextResponse.json(result, {
       headers: { "Cache-Control": "no-store, private" },
     });
