@@ -69,7 +69,7 @@ export default function ChatPage() {
   async function send(event?: FormEvent, preset?: string) {
     event?.preventDefault();
     const text = (preset ?? input).trim();
-    if ((!text && !attachments.length) || sending || !selectedModel) return;
+    if ((!text && !attachments.length) || sending || uploading || !selectedModel) return;
     const nextMessages: Message[] = [...messages, { role: "user", text, ...(attachments.length ? { attachments } : {}) }];
     if (nextMessages.length > 40) {
       setError("この会話の上限です。「新しい会話」から続けてください。");
@@ -143,6 +143,11 @@ export default function ChatPage() {
 
   async function attachFiles(files: FileList | null) {
     if (!files?.length) return;
+    if (Array.from(files).some((file) => file.size > 15 * 1024 * 1024)) {
+      setError("ファイルは1件15MB以内にしてください。");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     const sentAttachmentCount = messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0);
     if (sentAttachmentCount + attachments.length + files.length > 5) { setError("会話全体で添付できるのは5件までです。"); return; }
     setUploading(true);
@@ -256,14 +261,14 @@ export default function ChatPage() {
               rows={2}
               disabled={sending}
             />
-            <input ref={fileRef} className="chat-file-input" type="file" multiple accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(event) => void attachFiles(event.target.files)} />
+            <input ref={fileRef} className="chat-file-input" type="file" multiple accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,application/zip,.zip,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(event) => void attachFiles(event.target.files)} />
             {attachments.length > 0 && <div className="chat-pending-files">{attachments.map((file) => <span key={file.id}>📎 {file.name}<button type="button" aria-label={`${file.name}を添付から外す`} onClick={() => removePendingAttachment(file)}>×</button></span>)}</div>}
             <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
               <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>
               <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || (!input.trim() && !attachments.length) || !selectedModel}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
             </div></div>
           </form>
-          <p className="chat-footnote">送信した文章と添付ファイルはVertex AIへ送信されます。チャット履歴と添付ファイルはGoogle Driveの「Vertex AI チャット履歴」フォルダに保存され、アプリから削除するとDriveから完全に削除します。</p>
+          <p className="chat-footnote">送信ボタンを押すと、文章と添付ファイルの内容をVertex AIへ送信します。ZIPは中のPDF・TXT・MD・PNG・JPG・WEBPを展開して送ります（入れ子・パスワード付きZIPは対象外）。添付は1件15MBまで、会話全体で5件、展開後は合計20MB・30ファイルまでです。チャット履歴と添付ファイルはGoogle Driveの「Vertex AI チャット履歴」フォルダに保存され、アプリから削除するとDriveから完全に削除します。</p>
         </div>
       </section>
       </div>

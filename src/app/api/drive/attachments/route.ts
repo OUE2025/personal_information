@@ -1,24 +1,34 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { deleteDriveAttachment, driveAccessToken, uploadDriveAttachment } from "@/lib/google-drive";
 
+import { attachmentParts, CHAT_FILE_MIMES, ChatAttachmentError } from "@/lib/chat-attachments";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const form = await request.formData();
+    const contentLength = Number(request.headers.get("content-length") ?? 0);
+    if (contentLength > 16 * 1024 * 1024) return NextResponse.json({ error: "ファイルは15MB以内にしてください。" }, { status: 413 });
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return NextResponse.json({ error: "添付ファイルを受信できませんでした。15MB以内のファイルを選択し直してください。開発環境ではサーバーを再起動してお試しください。" }, { status: 400 });
+    }
     const file = form.get("file");
     if (!(file instanceof File)) return NextResponse.json({ error: "添付するファイルを選択してください。" }, { status: 400 });
     if (file.size > 15 * 1024 * 1024) return NextResponse.json({ error: "ファイルは15MB以内にしてください。" }, { status: 413 });
-    const extensionMimeTypes: Record<string, string> = { pdf: "application/pdf", txt: "text/plain", md: "text/markdown", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
     const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-    const mimeType = file.type || extensionMimeTypes[extension] || "";
-    const allowed = new Set(["application/pdf", "text/plain", "text/markdown", "image/png", "image/jpeg", "image/webp"]);
-    if (!allowed.has(mimeType)) return NextResponse.json({ error: "PDF、TXT、MD、PNG、JPG、WEBPに対応しています。" }, { status: 415 });
-    const normalizedFile = new File([await file.arrayBuffer()], file.name, { type: mimeType });
+    const mimeType = CHAT_FILE_MIMES[extension];
+    if (!mimeType) return NextResponse.json({ error: "PDF、TXT、MD、PNG、JPG、WEBP、ZIPに対応しています。" }, { status: 415 });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await attachmentParts(file.name, mimeType, bytes, { bytes: 0, files: 0 });
+    const normalizedFile = new File([bytes], file.name, { type: mimeType });
     const attachment = await uploadDriveAttachment(await driveAccessToken(request.cookies.get("visit_report_drive")?.value), normalizedFile);
     return NextResponse.json({ attachment }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
+    if (error instanceof ChatAttachmentError) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: error instanceof Error ? error.message : "Driveへファイルを保存できませんでした。" }, { status: 502, headers: { "Cache-Control": "no-store, private" } });
   }
 }

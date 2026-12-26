@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { availableVertexChatModels, createVertexChatClient, preferredVertexChatModel } from "@/lib/vertex-chat";
 import { driveAccessToken, getDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
+import { attachmentParts, CHAT_FILE_MIMES, ChatAttachmentError, type AttachmentBudget } from "@/lib/chat-attachments";
 import type { NextRequest } from "next/server";
 
 export const runtime = "nodejs";
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
     const messages: ChatMessage[] = [];
     let totalLength = 0;
     let attachmentCount = 0;
-    let attachmentBytes = 0;
+    const budget: AttachmentBudget = { bytes: 0, files: 0 };
     for (const entry of body.messages) {
       if (!entry || typeof entry !== "object" || !("role" in entry) || !("text" in entry)) {
         return NextResponse.json({ error: "メッセージの形式を確認してください。" }, { status: 400 });
@@ -57,10 +58,10 @@ export async function POST(request: NextRequest) {
       if (message.attachments !== undefined) {
         if (!Array.isArray(message.attachments) || message.attachments.length > 5) return NextResponse.json({ error: "1回のメッセージに添付できるのは5件までです。" }, { status: 400 });
         attachments = message.attachments.map((value) => value as DriveAttachment);
-        if (message.role !== "user") return NextResponse.json({ error: "添付ファイルはユーザーのメッセージにだけ追加できます。" }, { status: 400 });
+        if (attachments.length && message.role !== "user") return NextResponse.json({ error: "添付ファイルはユーザーのメッセージにだけ追加できます。" }, { status: 400 });
         attachmentCount += attachments.length;
         if (attachmentCount > 5) return NextResponse.json({ error: "会話全体で添付できるのは5件までです。" }, { status: 400 });
-        if (attachments.some((file) => !file || typeof file.id !== "string" || typeof file.name !== "string" || typeof file.mimeType !== "string" || !["application/pdf", "text/plain", "text/markdown", "image/png", "image/jpeg", "image/webp"].includes(file.mimeType))) return NextResponse.json({ error: "添付ファイルの情報を確認してください。" }, { status: 400 });
+        if (attachments.some((file) => !file || typeof file.id !== "string" || typeof file.name !== "string" || typeof file.mimeType !== "string" || !Object.values(CHAT_FILE_MIMES).includes(file.mimeType))) return NextResponse.json({ error: "添付ファイルの情報を確認してください。" }, { status: 400 });
       }
       messages.push({ role: message.role, text: message.text, attachments });
     }
@@ -79,19 +80,17 @@ export async function POST(request: NextRequest) {
       }
       model = selected;
     }
-    const driveToken = await driveAccessToken(request.cookies.get("visit_report_drive")?.value);
-    const contents = await Promise.all(messages.map(async ({ role, text, attachments = [] }) => ({
-      role,
-      parts: [
-        ...(text ? [{ text }] : []),
-        ...await Promise.all(attachments.map(async (attachment) => {
-          const bytes = await getDriveAttachment(driveToken, attachment);
-          attachmentBytes += bytes.byteLength;
-          if (bytes.byteLength > 15 * 1024 * 1024 || attachmentBytes > 20 * 1024 * 1024) throw new Error("添付ファイルの合計サイズは20MB以内にしてください。");
-          return { inlineData: { mimeType: attachment.mimeType, data: Buffer.from(bytes).toString("base64") } };
-        })),
-      ],
-    })));
+    const driveToken = attachmentCount ? await driveAccessToken(request.cookies.get("visit_report_drive")?.value) : "";
+    const contents = [];
+    for (const { role, text, attachments = [] } of messages) {
+      const parts: Awaited<ReturnType<typeof attachmentParts>> = text ? [{ text }] : [];
+      for (const attachment of attachments) {
+        const bytes = await getDriveAttachment(driveToken, attachment);
+        if (bytes.byteLength > 15 * 1024 * 1024) throw new ChatAttachmentError("添付ファイルは1件15MB以内にしてください。");
+        parts.push(...await attachmentParts(attachment.name, attachment.mimeType, bytes, budget));
+      }
+      contents.push({ role, parts });
+    }
     const response = await ai.models.generateContent({
       model,
       contents,
@@ -100,7 +99,8 @@ export async function POST(request: NextRequest) {
     const reply = response.text?.trim();
     if (!reply) throw new Error("Empty model response");
     return NextResponse.json({ reply }, { headers: { "Cache-Control": "no-store, private" } });
-  } catch {
+  } catch (error) {
+    if (error instanceof ChatAttachmentError) return NextResponse.json({ error: error.message }, { status: 400, headers });
     return NextResponse.json(
       { error: "Vertex AIから返答を取得できませんでした。モデル、リージョン、APIキーの設定を確認してください。" },
       { status: 502, headers: { "Cache-Control": "no-store, private" } },
