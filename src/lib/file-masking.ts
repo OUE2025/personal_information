@@ -8,6 +8,9 @@ const MAX_TEXT_LENGTH = 20_000;
 const MAX_FILE_BYTES = 3_500_000;
 const ALLOWED_EXTENSIONS = new Set(["txt", "md", "docx", "xlsx", "xls"]);
 const SURROGATE_TOKEN_PATTERN = /[A-Z][A-Z0-9_]*_TOKEN\(\d+\):[A-Za-z0-9+/=]+?(?=[A-Z][A-Z0-9_]*_TOKEN\(\d+\):|[^A-Za-z0-9+/=]|$)/g;
+type XmlDocument = ReturnType<DOMParser["parseFromString"]>;
+type XmlElement = ReturnType<XmlDocument["getElementsByTagNameNS"]>[number];
+type XmlNode = NonNullable<ReturnType<XmlElement["childNodes"]["item"]>>;
 
 export class FileMaskingError extends Error {
   constructor(readonly status: number, message: string) {
@@ -88,14 +91,14 @@ function maskPlainText(bytes: Uint8Array, registeredNames: string[]) {
   return maskSegments([text], registeredNames);
 }
 
-function textNodesInParagraph(paragraph: Element): Element[] {
-  const nodes: Element[] = [];
-  const visit = (node: Node) => {
+function textNodesInParagraph(paragraph: XmlElement): XmlElement[] {
+  const nodes: XmlElement[] = [];
+  const visit = (node: XmlNode) => {
     for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child.nodeType !== 1) continue;
-      const element = child as Element;
+      const element = child as XmlElement;
       if (element.namespaceURI === WORD_NS && element.localName === "p") continue;
-      if (element.namespaceURI === WORD_NS && ["t", "delText"].includes(element.localName)) nodes.push(element);
+      if (element.namespaceURI === WORD_NS && ["t", "delText"].includes(element.localName ?? "")) nodes.push(element);
       else visit(element);
     }
   };
@@ -110,21 +113,17 @@ async function maskDocx(bytes: Uint8Array, registeredNames: string[]) {
   } catch {
     throw new FileMaskingError(400, "DOCXファイルを開けません。破損、暗号化、または形式違いの可能性があります。");
   }
-  const paragraphNodes: Array<{ fileName: string; nodes: Element[]; original: string }> = [];
-  const xmlParts = new Map<string, { document: Document; changed: boolean }>();
+  const paragraphNodes: Array<{ fileName: string; nodes: XmlElement[]; original: string }> = [];
+  const xmlParts = new Map<string, { document: XmlDocument; changed: boolean }>();
   let totalLength = 0;
   for (const fileName of Object.keys(zip.files).filter((name) => /^word\/.*\.xml$/i.test(name) && !zip.files[name].dir)) {
     const file = zip.file(fileName);
     if (!file) continue;
     const xml = await file.async("string");
-    let document: Document;
+    let document: XmlDocument;
     try {
       document = new DOMParser({
-        errorHandler: {
-          warning: () => undefined,
-          error: (message) => { throw new Error(message); },
-          fatalError: (message) => { throw new Error(message); },
-        },
+        onError: (level, message) => { if (level !== "warning") throw new Error(message); },
       }).parseFromString(xml, "application/xml");
     } catch {
       throw new FileMaskingError(400, "DOCX内のXMLを安全に読み取れませんでした。");

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { availableVertexChatModels, createVertexChatClient, preferredVertexChatModel } from "@/lib/vertex-chat";
+import { driveAccessToken, getDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
+import type { NextRequest } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type ChatMessage = { role: "user" | "model"; text: string };
+type ChatMessage = { role: "user" | "model"; text: string; attachments?: DriveAttachment[] };
 
 const headers = { "Cache-Control": "no-store, private" };
 const configurationError = "VERTEX_AI_API_KEYとGOOGLE_CLOUD_PROJECTを設定してください。";
@@ -29,7 +31,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const body = await request.json() as { messages?: unknown; model?: unknown };
     if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 40) {
@@ -37,19 +39,30 @@ export async function POST(request: Request) {
     }
     const messages: ChatMessage[] = [];
     let totalLength = 0;
+    let attachmentCount = 0;
+    let attachmentBytes = 0;
     for (const entry of body.messages) {
       if (!entry || typeof entry !== "object" || !("role" in entry) || !("text" in entry)) {
         return NextResponse.json({ error: "メッセージの形式を確認してください。" }, { status: 400 });
       }
       const message = entry as Record<string, unknown>;
-      if ((message.role !== "user" && message.role !== "model") || typeof message.text !== "string" || !message.text.trim()) {
+      if ((message.role !== "user" && message.role !== "model") || typeof message.text !== "string" || (!message.text.trim() && (!Array.isArray(message.attachments) || message.attachments.length === 0))) {
         return NextResponse.json({ error: "メッセージの内容を確認してください。" }, { status: 400 });
       }
       totalLength += message.text.length;
       if (message.text.length > 12_000 || totalLength > 40_000) {
         return NextResponse.json({ error: "会話は1件12,000文字、合計40,000文字以内にしてください。" }, { status: 413 });
       }
-      messages.push({ role: message.role, text: message.text });
+      let attachments: DriveAttachment[] = [];
+      if (message.attachments !== undefined) {
+        if (!Array.isArray(message.attachments) || message.attachments.length > 5) return NextResponse.json({ error: "1回のメッセージに添付できるのは5件までです。" }, { status: 400 });
+        attachments = message.attachments.map((value) => value as DriveAttachment);
+        if (message.role !== "user") return NextResponse.json({ error: "添付ファイルはユーザーのメッセージにだけ追加できます。" }, { status: 400 });
+        attachmentCount += attachments.length;
+        if (attachmentCount > 5) return NextResponse.json({ error: "会話全体で添付できるのは5件までです。" }, { status: 400 });
+        if (attachments.some((file) => !file || typeof file.id !== "string" || typeof file.name !== "string" || typeof file.mimeType !== "string" || !["application/pdf", "text/plain", "text/markdown", "image/png", "image/jpeg", "image/webp"].includes(file.mimeType))) return NextResponse.json({ error: "添付ファイルの情報を確認してください。" }, { status: 400 });
+      }
+      messages.push({ role: message.role, text: message.text, attachments });
     }
     if (messages.at(-1)?.role !== "user") {
       return NextResponse.json({ error: "最後のメッセージを確認してください。" }, { status: 400 });
@@ -66,9 +79,22 @@ export async function POST(request: Request) {
       }
       model = selected;
     }
+    const driveToken = await driveAccessToken(request.cookies.get("visit_report_drive")?.value);
+    const contents = await Promise.all(messages.map(async ({ role, text, attachments = [] }) => ({
+      role,
+      parts: [
+        ...(text ? [{ text }] : []),
+        ...await Promise.all(attachments.map(async (attachment) => {
+          const bytes = await getDriveAttachment(driveToken, attachment);
+          attachmentBytes += bytes.byteLength;
+          if (bytes.byteLength > 15 * 1024 * 1024 || attachmentBytes > 20 * 1024 * 1024) throw new Error("添付ファイルの合計サイズは20MB以内にしてください。");
+          return { inlineData: { mimeType: attachment.mimeType, data: Buffer.from(bytes).toString("base64") } };
+        })),
+      ],
+    })));
     const response = await ai.models.generateContent({
       model,
-      contents: messages.map(({ role, text }) => ({ role, parts: [{ text }] })),
+      contents,
       config: { maxOutputTokens: 4096 },
     });
     const reply = response.text?.trim();

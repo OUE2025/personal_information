@@ -1,15 +1,41 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "visit_report_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 3;
+export const DRIVE_COOKIE_NAME = "visit_report_drive";
 
 export function isLoginConfigured(): boolean {
+  const sharedLogin = Boolean(process.env.APP_LOGIN_ID?.trim() && process.env.APP_LOGIN_PASSWORD);
+  const googleLogin = Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim());
   return Boolean(
-    process.env.APP_LOGIN_ID?.trim() &&
-      process.env.APP_LOGIN_PASSWORD &&
+      (sharedLogin || googleLogin) &&
       process.env.APP_SESSION_SECRET &&
       process.env.APP_SESSION_SECRET.length >= 32,
   );
+}
+
+function encryptionKey() {
+  return createHmac("sha256", process.env.APP_SESSION_SECRET ?? "").update("drive-token-cookie-v1").digest();
+}
+
+export function encryptDriveTokens(value: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString("base64url")).join(".");
+}
+
+export function decryptDriveTokens(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const [ivPart, tagPart, ciphertextPart, extra] = value.split(".");
+    if (!ivPart || !tagPart || !ciphertextPart || extra !== undefined) return null;
+    const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivPart, "base64url"));
+    decipher.setAuthTag(Buffer.from(tagPart, "base64url"));
+    return Buffer.concat([decipher.update(Buffer.from(ciphertextPart, "base64url")), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
 }
 
 function digest(value: string): Buffer {

@@ -16,7 +16,7 @@ export function parseStoredRegisteredNames(value: unknown): RegisteredNameEntry[
       continue;
     }
     if (item && typeof item === "object" && "surname" in item && "givenName" in item) {
-      const entry = item as { surname: unknown; givenName: unknown };
+      const entry = item as { surname: unknown; givenName: unknown; legacyUnsplit?: unknown };
       if (typeof entry.surname === "string" && typeof entry.givenName === "string") {
         const surname = entry.surname.trim();
         const givenName = entry.givenName.trim();
