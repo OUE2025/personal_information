@@ -4,8 +4,9 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
 import type { VertexChatModel } from "@/lib/vertex-chat";
+import type { DriveAttachment, DriveChat } from "@/lib/google-drive";
 
-type Message = { role: "user" | "model"; text: string; modelName?: string };
+type Message = { role: "user" | "model"; text: string; modelName?: string; attachments?: DriveAttachment[] };
 type ModelList = { configured?: boolean; models?: VertexChatModel[]; defaultModel?: string; error?: string };
 
 const starters = [
@@ -22,9 +23,16 @@ export default function ChatPage() {
   const [modelList, setModelList] = useState<ModelList | null>(null);
   const [modelId, setModelId] = useState("");
   const [modelLoadAttempt, setModelLoadAttempt] = useState(0);
+  const [chats, setChats] = useState<DriveChat[]>([]);
+  const [activeChatId, setActiveChatId] = useState("");
+  const [chatTitle, setChatTitle] = useState("");
+  const [attachments, setAttachments] = useState<DriveAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [driveError, setDriveError] = useState("");
   const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,6 +49,16 @@ export default function ChatPage() {
     return () => controller.abort();
   }, [modelLoadAttempt]);
 
+  useEffect(() => {
+    fetch("/api/drive/chats", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as { chats?: DriveChat[]; error?: string };
+        if (!response.ok) throw new Error(result.error || "Driveへ接続してください。");
+        setChats(result.chats ?? []);
+      })
+      .catch((cause) => setDriveError(cause instanceof Error ? cause.message : "Driveの履歴を読み込めませんでした。"));
+  }, []);
+
   function reloadModels() {
     setModelList(null);
     setModelLoadAttempt((attempt) => attempt + 1);
@@ -51,8 +69,8 @@ export default function ChatPage() {
   async function send(event?: FormEvent, preset?: string) {
     event?.preventDefault();
     const text = (preset ?? input).trim();
-    if (!text || sending || !selectedModel) return;
-    const nextMessages: Message[] = [...messages, { role: "user", text }];
+    if ((!text && !attachments.length) || sending || !selectedModel) return;
+    const nextMessages: Message[] = [...messages, { role: "user", text, ...(attachments.length ? { attachments } : {}) }];
     if (nextMessages.length > 40) {
       setError("この会話の上限です。「新しい会話」から続けてください。");
       return;
@@ -61,6 +79,7 @@ export default function ChatPage() {
     setInput("");
     setError("");
     setSending(true);
+    let replyReceived = false;
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
@@ -69,10 +88,22 @@ export default function ChatPage() {
       });
       const result = await response.json() as { reply?: string; error?: string };
       if (!response.ok || !result.reply) throw new Error(result.error || "返答を受け取れませんでした。");
-      setMessages([...nextMessages, { role: "model", text: result.reply, modelName: selectedModel.name }]);
+      replyReceived = true;
+      const completed = [...nextMessages, { role: "model" as const, text: result.reply, modelName: selectedModel.name }];
+      const nextTitle = chatTitle || text.slice(0, 64) || attachments[0]?.name || "添付ファイルの相談";
+      setMessages(completed);
+      setAttachments([]);
+      setChatTitle(nextTitle);
+      const saved = await fetch("/api/drive/chats", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ id: activeChatId || undefined, title: nextTitle, messages: completed }) });
+      const savedResult = await saved.json() as { id?: string; error?: string };
+      if (!saved.ok || !savedResult.id) throw new Error(`Vertex AIの返答は届きましたが、Driveへの保存に失敗しました。${savedResult.error ?? ""}`);
+      setActiveChatId(savedResult.id);
+      setChats((current) => [{ id: savedResult.id!, title: nextTitle, updatedAt: new Date().toISOString(), messages: completed }, ...current.filter((chat) => chat.id !== savedResult.id)]);
     } catch (cause) {
-      setMessages(messages);
-      setInput(text);
+      if (!replyReceived) {
+        setMessages(messages);
+        setInput(text);
+      }
       setError(cause instanceof Error ? cause.message : "Vertex AIへ接続できませんでした。");
     } finally {
       setSending(false);
@@ -81,10 +112,64 @@ export default function ChatPage() {
   }
 
   function startNewChat() {
+    for (const file of attachments) void fetch(`/api/drive/attachments?id=${encodeURIComponent(file.id)}`, { method: "DELETE" });
     setMessages([]);
+    setActiveChatId("");
+    setChatTitle("");
+    setAttachments([]);
     setError("");
     setInput("");
     inputRef.current?.focus();
+  }
+
+  function openChat(chat: DriveChat) {
+    if (sending) return;
+    setActiveChatId(chat.id);
+    setChatTitle(chat.title);
+    setMessages(chat.messages);
+    setAttachments([]);
+    setError("");
+    setInput("");
+  }
+
+  async function removeChat(chat: DriveChat) {
+    if (sending || !window.confirm(`「${chat.title}」をDriveから完全に削除しますか？`)) return;
+    const response = await fetch(`/api/drive/chats?id=${encodeURIComponent(chat.id)}`, { method: "DELETE", cache: "no-store" });
+    const result = await response.json() as { error?: string };
+    if (!response.ok) { setError(result.error || "Driveから削除できませんでした。"); return; }
+    setChats((current) => current.filter((item) => item.id !== chat.id));
+    if (activeChatId === chat.id) startNewChat();
+  }
+
+  async function attachFiles(files: FileList | null) {
+    if (!files?.length) return;
+    const sentAttachmentCount = messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0);
+    if (sentAttachmentCount + attachments.length + files.length > 5) { setError("会話全体で添付できるのは5件までです。"); return; }
+    setUploading(true);
+    setError("");
+    const uploaded: DriveAttachment[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        const form = new FormData();
+        form.set("file", file);
+        const response = await fetch("/api/drive/attachments", { method: "POST", body: form, cache: "no-store" });
+        const result = await response.json() as { attachment?: DriveAttachment; error?: string };
+        if (!response.ok || !result.attachment) throw new Error(result.error || `${file.name}をDriveへ保存できませんでした。`);
+        uploaded.push(result.attachment);
+      }
+      setAttachments((current) => [...current, ...uploaded]);
+    } catch (cause) {
+      await Promise.all(uploaded.map((file) => fetch(`/api/drive/attachments?id=${encodeURIComponent(file.id)}`, { method: "DELETE" }).catch(() => undefined)));
+      setError(cause instanceof Error ? cause.message : "ファイルを添付できませんでした。");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  function removePendingAttachment(file: DriveAttachment) {
+    setAttachments((current) => current.filter((item) => item.id !== file.id));
+    void fetch(`/api/drive/attachments?id=${encodeURIComponent(file.id)}`, { method: "DELETE" });
   }
 
   return (
@@ -112,6 +197,12 @@ export default function ChatPage() {
         </div>
       </section>
 
+      <div className="chat-drive-layout">
+      <aside className="chat-history" aria-label="保存済みチャット">
+        <div className="chat-history-heading"><h2>チャット履歴</h2><button className="button button-secondary" type="button" onClick={startNewChat} disabled={sending}>新しいチャット</button></div>
+        {driveError && <div className="chat-drive-connect"><p>{driveError}</p><a href="/api/auth/google">Google Driveに接続</a></div>}
+        <div className="chat-history-list">{chats.map((chat) => <div className={`chat-history-item${chat.id === activeChatId ? " active" : ""}`} key={chat.id}><button type="button" onClick={() => openChat(chat)} disabled={sending}><strong>{chat.title}</strong><small>{new Date(chat.updatedAt).toLocaleDateString("ja-JP")}</small></button><button className="chat-history-delete" type="button" aria-label={`${chat.title}をDriveから完全削除`} onClick={() => void removeChat(chat)} disabled={sending}>削除</button></div>)}{!driveError && chats.length === 0 && <p className="chat-history-empty">保存済みのチャットはありません。</p>}</div>
+      </aside>
       <section className="chat-workspace" aria-label="Vertex AIチャット">
         <div className="chat-model-picker">
           <label htmlFor="chat-model">使用モデル</label>
@@ -140,6 +231,7 @@ export default function ChatPage() {
                   <div className="chat-message-body">
                     <p className="chat-speaker">{message.role === "user" ? "あなた" : message.modelName ?? "Vertex AI"}</p>
                     <div className="chat-bubble">{message.text}</div>
+                    {message.attachments?.map((file) => <span className="chat-attachment-chip" key={file.id}>📎 {file.name}</span>)}
                   </div>
                 </article>
               ))}
@@ -164,15 +256,18 @@ export default function ChatPage() {
               rows={2}
               disabled={sending}
             />
+            <input ref={fileRef} className="chat-file-input" type="file" multiple accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(event) => void attachFiles(event.target.files)} />
+            {attachments.length > 0 && <div className="chat-pending-files">{attachments.map((file) => <span key={file.id}>📎 {file.name}<button type="button" aria-label={`${file.name}を添付から外す`} onClick={() => removePendingAttachment(file)}>×</button></span>)}</div>}
             <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
-              {messages.length > 0 && <button className="chat-clear" type="button" onClick={startNewChat} disabled={sending}>新しい会話</button>}
-              <button className="button button-primary chat-send" type="submit" disabled={sending || !input.trim() || !selectedModel}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
+              <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>
+              <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || (!input.trim() && !attachments.length) || !selectedModel}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
             </div></div>
           </form>
-          <p className="chat-footnote">会話はこの画面を開いている間だけ保持されます。Vertex AIの利用条件・データ取扱いはGoogle Cloudの設定に従います。</p>
+          <p className="chat-footnote">送信した文章と添付ファイルはVertex AIへ送信されます。チャット履歴と添付ファイルはGoogle Driveの「Vertex AI チャット履歴」フォルダに保存され、アプリから削除するとDriveから完全に削除します。</p>
         </div>
       </section>
-      <footer className="page-footer chat-footer"><div><span className="footer-rule" /><span>VERTEX AI ONLY · NO DLP · NO FILE UPLOAD</span></div><p>生成内容は参考情報です。必要に応じて内容を確認してください。</p></footer>
+      </div>
+      <footer className="page-footer chat-footer"><div><span className="footer-rule" /><span>VERTEX AI ONLY · NO DLP</span></div><p>生成内容は参考情報です。必要に応じて内容を確認してください。</p></footer>
     </main>
   );
 }

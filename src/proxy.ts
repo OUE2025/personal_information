@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isLoginConfigured, isValidSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
 
-const OPEN_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
+const OPEN_PATHS = new Set(["/login", "/privacy-policy", "/terms-of-service", "/api/auth/login", "/api/auth/logout", "/api/auth/google", "/api/auth/google/callback"]);
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

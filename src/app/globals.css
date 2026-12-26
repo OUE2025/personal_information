@@ -149,6 +149,30 @@ button:focus-visible, textarea:focus-visible, a:focus-visible {
 .login-submit { width: 100%; min-height: 48px; margin-top: 16px; }
 .login-error { margin: 7px 0 0; padding: 10px 12px; border-left: 2px solid #b65950; background: #f8eeeb; color: #773c36; font-size: 12px; }
 .login-footnote { margin: 18px 0 0; color: #86928e; font-size: 10px; line-height: 1.7; }
+.login-alternative { margin: 28px 0 4px; padding-top: 18px; border-top: 1px solid #e4e9e3; color: #687773; font-size: 11px; }
+.login-legal-links { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 22px; padding-top: 15px; border-top: 1px solid #e4e9e3; }
+.login-legal-links a { color: #526d60; font-size: 10px; text-underline-offset: 3px; }
+.legal-shell { min-height: 100vh; padding: 36px 20px 60px; background: #f7f6ef; color: #30463d; }
+.legal-wrap { width: min(100%, 860px); margin: 0 auto; }
+.legal-topbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid #dce4dc; }
+.legal-brand { color: #29483c; font-family: var(--serif); font-size: 15px; text-decoration: none; }
+.legal-toplinks { display: flex; gap: 16px; }
+.legal-toplinks a { color: #526d60; font-size: 11px; text-underline-offset: 3px; }
+.legal-heading { padding: 38px 0 24px; border-bottom: 1px solid #dce4dc; }
+.legal-heading p { margin: 0 0 9px; color: #a37f45; font: 10px var(--mono); letter-spacing: .14em; }
+.legal-heading h1 { margin: 0; color: #25493e; font-family: var(--serif); font-size: clamp(27px, 4vw, 38px); font-weight: 600; line-height: 1.45; }
+.legal-updated { margin-top: 11px !important; color: #77877e !important; font: 11px var(--sans) !important; letter-spacing: 0 !important; }
+.legal-placeholder { margin-top: 24px; padding: 15px 17px; border-left: 2px solid #b5854b; background: #f4ede1; color: #654e34; font-size: 12px; line-height: 1.8; }
+.legal-body { padding: 24px 0 0; }
+.legal-body section { margin: 0 0 28px; }
+.legal-body h2 { margin: 0 0 9px; color: #2e5245; font-size: 17px; font-weight: 650; }
+.legal-body p, .legal-body li { color: #506159; font-size: 13px; line-height: 1.95; }
+.legal-body p { margin: 7px 0; }
+.legal-body ul { margin: 8px 0; padding-left: 1.4em; }
+.legal-body li + li { margin-top: 4px; }
+.legal-body a { color: #356c5c; text-underline-offset: 3px; }
+.legal-footer { margin-top: 34px; padding-top: 17px; border-top: 1px solid #dce4dc; color: #829087; font-size: 10px; }
+@media (max-width: 520px) { .legal-shell { padding: 22px 15px 42px; } .legal-topbar { align-items: flex-start; flex-direction: column; gap: 10px; } .legal-heading { padding-top: 29px; } .legal-body h2 { font-size: 15px; } .legal-body p, .legal-body li { font-size: 12px; } }
 .session-logout { position: fixed; z-index: 20; top: 18px; right: max(22px, calc((100vw - 1200px) / 2)); padding: 8px 12px; border: 1px solid #c9d7ce; background: rgba(255, 254, 250, .94); color: #39574c; font: inherit; font-size: 11px; cursor: pointer; }
 .session-logout:hover { background: #edf4ef; }
 @media (max-width: 520px) { .login-card { padding: 34px 24px 28px; } .session-logout { top: 10px; right: 12px; } }
@@ -1026,6 +1050,28 @@ body {
   background: #fffefa;
   box-shadow: 0 16px 38px rgba(39, 57, 45, .075);
 }
+.chat-drive-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); align-items: stretch; gap: 14px; flex: 1; min-height: min(760px, calc(100dvh - 240px)); }
+.chat-history { display: flex; min-height: 0; flex-direction: column; border: 1px solid #d9e0d7; border-radius: 5px; background: #fffefa; }
+.chat-history-heading { display: grid; gap: 10px; padding: 14px; border-bottom: 1px solid #e1e7de; }
+.chat-history-heading h2 { margin: 0; color: #214438; font: 600 18px/1.4 var(--serif); }
+.chat-history-heading .button { min-height: 38px; font-size: 13px; }
+.chat-history-list { overflow: auto; }
+.chat-history-item { display: flex; align-items: center; gap: 4px; padding: 7px; border-bottom: 1px solid #edf0ea; }
+.chat-history-item.active { background: #edf3e9; }
+.chat-history-item > button:first-child { display: grid; flex: 1; min-width: 0; gap: 3px; padding: 7px; border: 0; background: transparent; color: #344f41; text-align: left; cursor: pointer; }
+.chat-history-item strong { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history-item small { color: #78857c; font-size: 11px; }
+.chat-history-delete { padding: 6px; border: 0; background: transparent; color: #89594d; font: 12px var(--sans); cursor: pointer; }
+.chat-history-delete:disabled, .chat-history-item > button:disabled { opacity: .5; cursor: wait; }
+.chat-history-empty { padding: 10px 14px; color: #78857c; font-size: 12px; line-height: 1.7; }
+.chat-drive-connect { margin: 12px; padding: 12px; background: #f7f3e9; color: #66573e; font-size: 12px; line-height: 1.6; }
+.chat-drive-connect p { margin: 0 0 8px; }
+.chat-drive-connect a { color: #284b3a; font-weight: 700; }
+.chat-attachment-chip { display: inline-block; margin: 7px 8px 0 0; padding: 5px 8px; border: 1px solid #d9e0d7; background: #f7faf6; color: #496253; font-size: 12px; }
+.chat-file-input { display: none; }
+.chat-pending-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 2px; }
+.chat-pending-files span { display: flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid #d9e0d7; background: #f7faf6; color: #496253; font-size: 12px; }
+.chat-pending-files button { border: 0; background: transparent; color: #89594d; font-size: 16px; cursor: pointer; }
 .chat-transcript { background: linear-gradient(180deg, #fffefa, #fafbf6); }
 .chat-empty { padding-top: 76px; }
 .chat-empty-icon { width: 48px; height: 48px; border-color: #b7c9b4; background: #edf2e9; color: #8c6b3d; font-size: 22px; }
@@ -1156,4 +1202,9 @@ body {
   .chat-compose-area { padding: 11px 10px; }
   .chat-safety p { font-size: 8px; }
   .chat-footer { padding-top: 12px; }
+}
+@media (max-width: 760px) {
+  .chat-drive-layout { grid-template-columns: 1fr; gap: 10px; }
+  .chat-history { max-height: 210px; }
+  .chat-history-list { max-height: 132px; }
 }
