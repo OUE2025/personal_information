@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { MAX_REGISTERED_NAME_LENGTH, MAX_REGISTERED_NAMES, REGISTERED_NAMES_STORAGE_KEY, parseStoredRegisteredNames, type RegisteredNameEntry } from "@/lib/registered-names";
+import { LogoutButton } from "@/components/logout-button";
+import { SiteFooterLinks } from "@/components/site-footer-links";
 
 export default function RegisteredNamesSettingsPage() {
   const [names, setNames] = useState<RegisteredNameEntry[]>([]);
@@ -63,7 +65,7 @@ export default function RegisteredNamesSettingsPage() {
           <span className="brand-mark" aria-hidden="true"><span /></span>
           <span className="brand-text"><strong>訪問看護</strong><small>記録の下書き支援</small></span>
         </Link>
-        <nav className="topbar-meta" aria-label="ページ"><Link className="chat-demo-link" href="/">記録書作成へ</Link><Link className="chat-demo-link" href="/file-mask">ファイルマスキングへ</Link></nav>
+        <nav className="topbar-meta" aria-label="ページ"><Link className="chat-demo-link" href="/file-mask">ファイルマスキングへ</Link><LogoutButton /></nav>
       </header>
 
       <section className="names-settings-card">
@@ -88,6 +90,7 @@ export default function RegisteredNamesSettingsPage() {
         {message && <p className="names-settings-message" role="status">{message}</p>}
         <p className="names-settings-note">姓だけでも登録できます。名を入力した場合は、姓と名の間がスペースなし・半角スペース・全角スペースの表記を自動で作ります。名だけの登録はできません。1文字の姓は、敬称や氏名ラベルが付いた場合に自動検出します。</p>
       </section>
+      <footer className="page-footer settings-footer"><SiteFooterLinks /></footer>
     </main>
   );
 }

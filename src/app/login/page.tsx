@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { SiteFooterLinks } from "@/components/site-footer-links";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -63,11 +64,8 @@ export default function LoginPage() {
           </button>
         </form>
         <p className="login-footnote">認証後のセッションは3時間有効です。</p>
-        <nav className="login-legal-links" aria-label="利用条件">
-          <a href="/privacy-policy">プライバシーポリシー</a>
-          <a href="/terms-of-service">利用規約</a>
-        </nav>
       </section>
+      <footer className="login-footer"><SiteFooterLinks /></footer>
     </main>
   );
 }

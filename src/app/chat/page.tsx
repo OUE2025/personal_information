@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
+import { LogoutButton } from "@/components/logout-button";
+import { SiteFooterLinks } from "@/components/site-footer-links";
 import type { VertexChatModel } from "@/lib/vertex-chat";
 import type { DriveAttachment, DriveChat } from "@/lib/google-drive";
 
@@ -221,6 +223,7 @@ export default function ChatPage() {
           <RegisteredNamesMenu />
           <Link href="/file-mask">ファイルをマスキング ↗</Link>
           <Link href="/">記録書作成デモへ <span aria-hidden="true">↗</span></Link>
+          <LogoutButton />
         </nav>
       </header>
 
@@ -306,7 +309,7 @@ export default function ChatPage() {
         </div>
       </section>
       </div>
-      <footer className="page-footer chat-footer"><div><span className="footer-rule" /><span>VERTEX AI ONLY · NO DLP</span></div><p>生成内容は参考情報です。必要に応じて内容を確認してください。</p></footer>
+      <footer className="page-footer chat-footer"><div><span className="footer-rule" /><span>VERTEX AI ONLY · NO DLP</span></div><p>生成内容は参考情報です。必要に応じて内容を確認してください。</p><SiteFooterLinks /></footer>
     </main>
   );
 }

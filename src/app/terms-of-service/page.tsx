@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { LogoutButton } from "@/components/logout-button";
+import { ReturnToPreviousPage, SiteFooterLinks } from "@/components/site-footer-links";
 
 export const metadata: Metadata = {
   title: "利用規約 | 個人情報をAIで",
@@ -12,8 +14,9 @@ export default function TermsOfServicePage() {
         <header className="legal-topbar">
           <a className="legal-brand" href="/">個人情報をAIで</a>
           <nav className="legal-toplinks" aria-label="関連ページ">
-            <a href="/privacy-policy">プライバシーポリシー</a>
+            <a href="/privacy-policy?returnTo=%2Fterms-of-service">プライバシーポリシー</a>
             <a href="/login">ログイン</a>
+            <LogoutButton />
           </nav>
         </header>
         <div className="legal-heading">
@@ -84,7 +87,7 @@ export default function TermsOfServicePage() {
             <p>お問い合わせ先：<strong>［連絡用メールアドレスまたは問い合わせ窓口を記入］</strong></p>
           </section>
         </article>
-        <footer className="legal-footer">© 個人情報をAIで</footer>
+        <footer className="legal-footer"><span>© 個人情報をAIで</span><SiteFooterLinks /><ReturnToPreviousPage /></footer>
       </div>
     </main>
   );

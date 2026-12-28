@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { sampleMemo, type DeidentifyResult, type ReportDrafts } from "@/lib/sample";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
+import { LogoutButton } from "@/components/logout-button";
+import { SiteFooterLinks } from "@/components/site-footer-links";
 import { readRegisteredNamesFromBrowser } from "@/lib/registered-names";
 
 const steps = [
@@ -335,6 +337,7 @@ export default function Home() {
           <a className="chat-demo-link" href="/chat">Vertex AIチャット <span aria-hidden="true">↗</span></a>
           <span className="privacy-chip"><span className="privacy-dot" />架空データの検証用</span>
           <span className="version-note">TEXT → MASK → DRAFT</span>
+          <LogoutButton />
         </div>
       </header>
 
@@ -643,6 +646,7 @@ export default function Home() {
       <footer className="page-footer">
         <div><span className="footer-rule" /><span>TEST WORKFLOW · NO FILE UPLOAD</span></div>
         <p>生成結果は草案です。実在の個人情報を使わず、すべての内容を確認してください。</p>
+        <SiteFooterLinks />
       </footer>
     </main>
   );

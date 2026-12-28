@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
+import { LogoutButton } from "@/components/logout-button";
+import { SiteFooterLinks } from "@/components/site-footer-links";
 import { readRegisteredNamesFromBrowser } from "@/lib/registered-names";
 
 type Finding = { infoType: string; count: number; likelihood?: string };
@@ -165,6 +167,7 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
           <span>ファイルの個人情報マスキング</span>
           {!standalone && <RegisteredNamesMenu />}
           {!standalone && <Link href="/">記録書作成デモへ ↗</Link>}
+          <LogoutButton />
         </nav>
       </header>
 
@@ -245,7 +248,7 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
         </div>}
         <div className="file-mask-actions"><span>この処理ではVertex AIを使用しません。</span><div className="file-mask-action-buttons"><button className="button button-secondary" type="button" onClick={clearText} disabled={textBusy || (!sourceText && !maskedText && !textError)}>クリア</button><button className="button button-primary" type="button" onClick={() => void maskText()} disabled={!sourceText.trim() || textBusy}>{textBusy ? <><span className="spinner" />Sensitive Data Protectionでマスキング中</> : "Sensitive Data Protectionでマスキング"}{!textBusy && <span aria-hidden="true"> →</span>}</button></div></div>
       </section>}
-      <footer className="file-mask-footer"><span>訪問看護記録 下書き支援</span>{!standalone && <Link href="/chat">Vertex AIチャット ↗</Link>}</footer>
+      <footer className="file-mask-footer"><span>訪問看護記録 下書き支援</span>{!standalone && <Link href="/chat">Vertex AIチャット ↗</Link>}<SiteFooterLinks standalone={standalone} /></footer>
     </main>
   );
 }

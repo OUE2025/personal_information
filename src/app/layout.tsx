@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { LogoutButton } from "@/components/logout-button";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -26,7 +25,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="ja">
       <body>
         {children}
-        <LogoutButton />
       </body>
     </html>
   );
