@@ -30,6 +30,7 @@ export default function ChatPage() {
   const [uploading, setUploading] = useState(false);
   const [driveError, setDriveError] = useState("");
   const [imageMode, setImageMode] = useState(false);
+  const [deletingChatId, setDeletingChatId] = useState("");
   const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -154,11 +155,22 @@ export default function ChatPage() {
 
   async function removeChat(chat: DriveChat) {
     if (sending || !window.confirm(`「${chat.title}」をDriveから完全に削除しますか？`)) return;
-    const response = await fetch(`/api/drive/chats?id=${encodeURIComponent(chat.id)}`, { method: "DELETE", cache: "no-store" });
-    const result = await response.json() as { error?: string };
-    if (!response.ok) { setError(result.error || "Driveから削除できませんでした。"); return; }
-    setChats((current) => current.filter((item) => item.id !== chat.id));
-    if (activeChatId === chat.id) startNewChat();
+    setDeletingChatId(chat.id);
+    setError("");
+    try {
+      const response = await fetch(`/api/drive/chats?id=${encodeURIComponent(chat.id)}`, { method: "DELETE", cache: "no-store" });
+      const result = await response.json() as { error?: string; attachmentCleanupFailed?: number };
+      if (!response.ok) throw new Error(result.error || "Driveから削除できませんでした。");
+      setChats((current) => current.filter((item) => item.id !== chat.id));
+      if (activeChatId === chat.id) startNewChat();
+      if (result.attachmentCleanupFailed) {
+        setError("チャットは削除しました。一部の添付ファイルはDriveから削除できなかったため、Driveの「Vertex AI チャット履歴」フォルダで確認してください。");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Driveから削除できませんでした。接続を確認して、もう一度お試しください。");
+    } finally {
+      setDeletingChatId("");
+    }
   }
 
   async function attachFiles(files: FileList | null) {
@@ -226,7 +238,7 @@ export default function ChatPage() {
       <aside className="chat-history" aria-label="保存済みチャット">
         <div className="chat-history-heading"><h2>チャット履歴</h2><button className="button button-secondary" type="button" onClick={startNewChat} disabled={sending}>新しいチャット</button></div>
         {driveError && <div className="chat-drive-connect"><p>{driveError}</p><a href="/api/auth/google">Google Driveに接続</a></div>}
-        <div className="chat-history-list">{chats.map((chat) => <div className={`chat-history-item${chat.id === activeChatId ? " active" : ""}`} key={chat.id}><button type="button" onClick={() => openChat(chat)} disabled={sending}><strong>{chat.title}</strong><small>{new Date(chat.updatedAt).toLocaleDateString("ja-JP")}</small></button><button className="chat-history-delete" type="button" aria-label={`${chat.title}をDriveから完全削除`} onClick={() => void removeChat(chat)} disabled={sending}>削除</button></div>)}{!driveError && chats.length === 0 && <p className="chat-history-empty">保存済みのチャットはありません。</p>}</div>
+        <div className="chat-history-list">{chats.map((chat) => <div className={`chat-history-item${chat.id === activeChatId ? " active" : ""}`} key={chat.id}><button type="button" onClick={() => openChat(chat)} disabled={sending || Boolean(deletingChatId)}><strong>{chat.title}</strong><small>{new Date(chat.updatedAt).toLocaleDateString("ja-JP")}</small></button><button className="chat-history-delete" type="button" aria-label={`${chat.title}をDriveから完全削除`} onClick={() => void removeChat(chat)} disabled={sending || Boolean(deletingChatId)}>{deletingChatId === chat.id ? "削除中…" : "削除"}</button></div>)}{!driveError && chats.length === 0 && <p className="chat-history-empty">保存済みのチャットはありません。</p>}</div>
       </aside>
       <section className="chat-workspace" aria-label="Vertex AIチャット">
         <div className="chat-model-picker">

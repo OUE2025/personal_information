@@ -93,15 +93,29 @@ export async function getDriveAttachment(token: string, attachment: DriveAttachm
 }
 
 export async function deleteDriveAttachment(token: string, id: string) {
-  await assertChatFolderFile(token, id, "attachment-");
-  await driveRequest(token, `${api}/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+  try {
+    await assertChatFolderFile(token, id, "attachment-");
+    await driveRequest(token, `${api}/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (error) {
+    // Treat already-removed attachments as deleted. A stale attachment must not
+    // prevent its saved chat from being removed.
+    if (error instanceof Error && error.message.includes("(404)")) return;
+    throw error;
+  }
 }
 
 export async function deleteDriveChat(token: string, id: string) {
-  await assertChatFolderFile(token, id, "chat-");
+  try {
+    await assertChatFolderFile(token, id, "chat-");
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("(404)")) return { attachmentCleanupFailed: 0 };
+    throw error;
+  }
   const response = await driveRequest(token, `${api}/files/${encodeURIComponent(id)}?alt=media`);
-  const chat = await response.json() as DriveChat;
-  const attachmentIds = [...new Set(chat.messages.flatMap((message) => message.attachments?.map((file) => file.id) ?? []))];
-  await Promise.all(attachmentIds.map((attachmentId) => deleteDriveAttachment(token, attachmentId)));
+  const chat = await response.json() as Partial<DriveChat>;
+  const messages = Array.isArray(chat.messages) ? chat.messages : [];
+  const attachmentIds = [...new Set(messages.flatMap((message) => message.attachments?.map((file) => file.id) ?? []))];
+  const attachmentResults = await Promise.allSettled(attachmentIds.map((attachmentId) => deleteDriveAttachment(token, attachmentId)));
   await driveRequest(token, `${api}/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return { attachmentCleanupFailed: attachmentResults.filter((result) => result.status === "rejected").length };
 }

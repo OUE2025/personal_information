@@ -30,8 +30,8 @@ export async function DELETE(request: NextRequest) {
   try {
     const id = request.nextUrl.searchParams.get("id");
     if (!id || !/^[\w-]{10,}$/.test(id)) return NextResponse.json({ error: "削除するチャットを確認してください。" }, { status: 400, headers });
-    await deleteDriveChat(await driveAccessToken(request.cookies.get("visit_report_drive")?.value), id);
-    return NextResponse.json({ ok: true }, { headers });
+    const result = await deleteDriveChat(await driveAccessToken(request.cookies.get("visit_report_drive")?.value), id);
+    return NextResponse.json({ ok: true, attachmentCleanupFailed: result.attachmentCleanupFailed }, { headers });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Driveから完全削除できませんでした。" }, { status: 502, headers });
   }
