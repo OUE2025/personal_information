@@ -286,7 +286,7 @@ export default function ChatPage() {
             {attachments.length > 0 && <div className="chat-pending-files">{attachments.map((file) => <span key={file.id}>📎 {file.name}<button type="button" aria-label={`${file.name}を添付から外す`} onClick={() => removePendingAttachment(file)}>×</button></span>)}</div>}
             <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
               {!imageMode && <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>}
-              <button className="chat-clear" type="button" onClick={() => setImageMode((current) => !current)} disabled={sending || uploading}>{imageMode ? "画像作成モード" : "画像を作成"}</button>
+              <button className={`chat-clear chat-image-mode-toggle${imageMode ? " is-active" : ""}`} type="button" onClick={() => setImageMode((current) => !current)} disabled={sending || uploading}>{imageMode ? "テキスト入力に戻る" : "✦ 画像を作成"}</button>
               <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || !input.trim() || (!imageMode && !selectedModel)}>{sending ? <><span className="spinner" />{imageMode ? "作成中" : "送信中"}</> : <>{imageMode ? "画像を作成" : "送信"} <span aria-hidden="true">↑</span></>}</button>
             </div></div>
           </form>

@@ -1208,3 +1208,35 @@ body {
   .chat-history { max-height: 210px; }
   .chat-history-list { max-height: 132px; }
 }
+
+.chat-image-mode-toggle {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid #b78b4e;
+  border-radius: 3px;
+  background: #f3ead8;
+  color: #604522;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.chat-image-mode-toggle:hover:not(:disabled) {
+  border-color: #98703a;
+  background: #eadbbd;
+  box-shadow: 0 2px 8px rgba(96, 69, 34, .12);
+  transform: translateY(-1px);
+}
+.chat-image-mode-toggle.is-active {
+  border-color: #9aa99a;
+  background: #eef2e9;
+  color: #345340;
+}
+.chat-image-mode-toggle:disabled { opacity: .6; cursor: wait; }
+.chat-generated-image {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin-top: 10px;
+  object-fit: contain;
+}
