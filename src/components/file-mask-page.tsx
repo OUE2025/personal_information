@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
 import { LogoutButton } from "@/components/logout-button";
 import { SiteFooterLinks } from "@/components/site-footer-links";
@@ -9,11 +9,14 @@ import { readRegisteredNamesFromBrowser } from "@/lib/registered-names";
 
 type Finding = { infoType: string; count: number; likelihood?: string };
 type ApiError = { error?: string };
+type SelectionMenuState = { x: number; y: number; start: number; end: number };
 
 const allowedExtensions = [".txt", ".md", ".docx", ".xlsx", ".xls"];
 
 export default function FileMaskPage({ standalone = false }: { standalone?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultTextRef = useRef<HTMLTextAreaElement>(null);
+  const selectionMenuRef = useRef<HTMLDivElement>(null);
   const [activeMode, setActiveMode] = useState<"file" | "text">("text");
   const [sourceText, setSourceText] = useState("");
   const [maskedText, setMaskedText] = useState("");
@@ -21,6 +24,9 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
   const [textError, setTextError] = useState("");
   const [textFindings, setTextFindings] = useState<Finding[] | null>(null);
   const [copied, setCopied] = useState(false);
+  const [selectionMaskBusy, setSelectionMaskBusy] = useState(false);
+  const [selectionMaskMessage, setSelectionMaskMessage] = useState("");
+  const [selectionMenu, setSelectionMenu] = useState<SelectionMenuState | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -28,21 +34,41 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
   const [maskedFiles, setMaskedFiles] = useState<Array<{ blob: Blob; fileName: string; findings: Finding[] }>>([]);
   const [dragging, setDragging] = useState(false);
 
+  useEffect(() => {
+    if (!selectionMenu) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!selectionMenuRef.current?.contains(event.target as Node)) setSelectionMenu(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectionMenu(null);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [selectionMenu]);
+
   function updateSourceText(value: string) {
     setSourceText(value);
     setMaskedText("");
     setTextFindings(null);
     setTextError("");
     setCopied(false);
+    setSelectionMaskMessage("");
+    setSelectionMenu(null);
   }
 
   function clearText() {
-    if (textBusy) return;
+    if (textBusy || selectionMaskBusy) return;
     setSourceText("");
     setMaskedText("");
     setTextFindings(null);
     setTextError("");
     setCopied(false);
+    setSelectionMaskMessage("");
+    setSelectionMenu(null);
   }
 
   function clearFiles() {
@@ -56,12 +82,14 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
   }
 
   async function maskText() {
-    if (!sourceText.trim() || textBusy) return;
+    if (!sourceText.trim() || textBusy || selectionMaskBusy) return;
     setTextBusy(true);
     setTextError("");
     setMaskedText("");
     setTextFindings(null);
     setCopied(false);
+    setSelectionMaskMessage("");
+    setSelectionMenu(null);
     try {
       const response = await fetch("/api/mask-text", {
         method: "POST",
@@ -88,6 +116,58 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setTextError("コピーできませんでした。ブラウザーのクリップボード利用設定を確認してください。");
+    }
+  }
+
+  function openSelectionMenu(event: MouseEvent<HTMLTextAreaElement>) {
+    const start = event.currentTarget.selectionStart;
+    const end = event.currentTarget.selectionEnd;
+    if (start === end) {
+      setSelectionMenu(null);
+      return;
+    }
+    event.preventDefault();
+    setSelectionMaskMessage("");
+    setSelectionMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 54)),
+      start,
+      end,
+    });
+  }
+
+  async function maskSelectedText() {
+    if (!selectionMenu || selectionMaskBusy || !maskedText) return;
+    const { start, end } = selectionMenu;
+    const selected = maskedText.slice(start, end);
+    if (!selected.trim()) return;
+    setSelectionMenu(null);
+    setSelectionMaskBusy(true);
+    setTextError("");
+    setSelectionMaskMessage("");
+    try {
+      const response = await fetch("/api/mask-selected-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ selected }),
+      });
+      const payload = await response.json() as { error?: string; replacement?: string };
+      if (!response.ok || typeof payload.replacement !== "string" || !payload.replacement) {
+        throw new Error(payload.error || "選択した箇所をマスキングできませんでした。");
+      }
+      setMaskedText((current) => current.slice(0, start) + payload.replacement + current.slice(end));
+      setCopied(false);
+      setSelectionMaskMessage("選択範囲を追加でマスキングしました。コピーすると更新後の文章を取得できます。");
+      window.requestAnimationFrame(() => {
+        const caret = start + payload.replacement!.length;
+        resultTextRef.current?.focus();
+        resultTextRef.current?.setSelectionRange(caret, caret);
+      });
+    } catch (cause) {
+      setTextError(cause instanceof Error ? cause.message : "選択範囲をマスキングできませんでした。");
+    } finally {
+      setSelectionMaskBusy(false);
     }
   }
 
@@ -237,16 +317,21 @@ export default function FileMaskPage({ standalone = false }: { standalone?: bool
           <div><p className="file-mask-eyebrow">TEXT MASKING</p><h2 id="text-mask-heading">マスキングする文章</h2></div>
         </div>
         <label className="text-mask-label" htmlFor="source-text">元の文章</label>
-        <textarea id="source-text" className="text-mask-area" value={sourceText} onChange={(event) => updateSourceText(event.target.value)} maxLength={20_000} placeholder="個人情報を含む文章をここに貼り付けてください。" disabled={textBusy} />
+        <textarea id="source-text" className="text-mask-area" value={sourceText} onChange={(event) => updateSourceText(event.target.value)} maxLength={20_000} placeholder="個人情報を含む文章をここに貼り付けてください。" disabled={textBusy || selectionMaskBusy} />
         <div className="text-mask-meta"><span>最大20,000文字</span><span>{sourceText.length.toLocaleString("ja-JP")} / 20,000文字</span></div>
         <p className="text-mask-privacy">入力内容はマスキング処理のためGoogle Cloudへ送信され処理されますが、内容を保存・キャッシュすることはありません。安全・安心にご利用できます。</p>
         {textError && <div className="file-mask-alert error" role="alert">{textError}</div>}
         {maskedText !== "" && <div className="text-mask-result" aria-live="polite">
-          <div className="text-mask-result-heading"><div><h3>マスキング済みテキスト</h3><p>{textFindings?.length ? `検出した種類: ${textFindings.map((finding) => `${finding.infoType} ${finding.count}件`).join("、")}` : "検出された個人情報はありませんでした。"}</p></div><button className="button button-secondary" type="button" onClick={() => void copyMaskedText()}>{copied ? "コピーしました" : "結果をコピー"}</button></div>
-          <textarea className="text-mask-area result" aria-label="マスキング済みテキスト" value={maskedText} readOnly />
-          <small>検出箇所は「●●●」に置き換えています。DLPトークンは画面に表示しません。</small>
+          <div className="text-mask-result-heading"><div><h3>マスキング済みテキスト</h3><p>{textFindings?.length ? `検出した種類: ${textFindings.map((finding) => `${finding.infoType} ${finding.count}件`).join("、")}` : "検出された個人情報はありませんでした。"}</p></div><button className="button button-secondary" type="button" onClick={() => void copyMaskedText()}>{copied ? "コピーしました" : "変換された内容をコピー"}</button></div>
+          <textarea ref={resultTextRef} className="text-mask-area result" aria-label="マスキング済みテキスト。文字列を選択して右クリックすると追加でマスキングできます。" value={maskedText} onContextMenu={openSelectionMenu} readOnly />
+          {selectionMaskBusy && <p className="text-mask-selection-status" role="status">選択範囲をSensitive Data Protectionでマスキングしています…</p>}
+          {selectionMaskMessage && <p className="text-mask-selection-status success" role="status">{selectionMaskMessage}</p>}
+          {selectionMenu && <div ref={selectionMenuRef} className="text-mask-context-menu" role="group" aria-label="選択範囲の操作" style={{ left: selectionMenu.x, top: selectionMenu.y }}>
+            <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void maskSelectedText()} disabled={selectionMaskBusy}>選択範囲をマスキング</button>
+          </div>}
+          <small>この欄は直接入力・編集できません。マスキング漏れは文字列を選択して右クリックし、「選択範囲をマスキング」を使ってください。元文章と結果を消す場合は、下の「クリア」を押してください。検出箇所は「●●●」に置き換えて表示します。</small>
         </div>}
-        <div className="file-mask-actions"><span>この処理ではVertex AIを使用しません。</span><div className="file-mask-action-buttons"><button className="button button-secondary" type="button" onClick={clearText} disabled={textBusy || (!sourceText && !maskedText && !textError)}>クリア</button><button className="button button-primary" type="button" onClick={() => void maskText()} disabled={!sourceText.trim() || textBusy}>{textBusy ? <><span className="spinner" />Sensitive Data Protectionでマスキング中</> : "Sensitive Data Protectionでマスキング"}{!textBusy && <span aria-hidden="true"> →</span>}</button></div></div>
+        <div className="file-mask-actions"><span>この処理ではVertex AIを使用しません。</span><div className="file-mask-action-buttons"><button className="button button-secondary" type="button" onClick={clearText} disabled={textBusy || selectionMaskBusy || (!sourceText && !maskedText && !textError)}>クリア</button><button className="button button-primary" type="button" onClick={() => void maskText()} disabled={!sourceText.trim() || textBusy || selectionMaskBusy}>{textBusy ? <><span className="spinner" />Sensitive Data Protectionでマスキング中</> : "Sensitive Data Protectionでマスキング"}{!textBusy && <span aria-hidden="true"> →</span>}</button></div></div>
       </section>}
       <footer className="file-mask-footer"><span>訪問看護記録 下書き支援</span>{!standalone && <Link href="/chat">Vertex AIチャット ↗</Link>}<SiteFooterLinks standalone={standalone} /></footer>
     </main>

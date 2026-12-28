@@ -37,6 +37,9 @@ export class DlpRequestError extends Error {
 export class DlpTokenRestoreError extends Error {
   constructor(readonly infoType: string) { super("Sensitive Data Protection did not restore a surrogate token"); }
 }
+export class DlpSelectedTextNotFoundError extends Error {
+  constructor() { super("Sensitive Data Protection did not replace the selected text"); }
+}
 
 function demoMask(text: string): { maskedText: string; findings: Finding[]; demoReplacements: DemoReplacement[] } {
   const patterns: Array<{ infoType: string; pattern: RegExp }> = [
@@ -243,6 +246,37 @@ export async function inspectAndDeidentify(text: string, registeredNames: string
   const names = detectorNames(registeredNames);
   const result = await dlpPost<ItemResponse>("deidentify", { item: { value: text }, inspectConfig: deidentifyInspectConfig(registeredNames), deidentifyConfig: cryptoTransformations(names) });
   return { maskedText: result.item?.value ?? text, findings: [...counts.entries()].map(([infoType, value]) => ({ infoType, ...value })), mode: "google-cloud" };
+}
+
+export async function redactSelectedText(selected: string): Promise<string> {
+  if (!selected.trim() || selected.length > 400 || /[\r\n]/.test(selected) || selected.includes("●")) {
+    throw new Error("400文字以内の未マスキング文字列を選択してください。改行や既にマスキングされた箇所は対象にできません。");
+  }
+
+  const infoType = "USER_SELECTED_SENSITIVE";
+  const escaped = selected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const result = await dlpPost<ItemResponse>("deidentify", {
+    item: { value: selected },
+    inspectConfig: {
+      customInfoTypes: [{ infoType: { name: infoType }, regex: { pattern: `^${escaped}$` }, likelihood: "VERY_LIKELY" }],
+      minLikelihood: "POSSIBLE",
+      includeQuote: false,
+    },
+    deidentifyConfig: {
+      infoTypeTransformations: {
+        transformations: [{
+          infoTypes: [{ name: infoType }],
+          primitiveTransformation: { replaceConfig: { newValue: { stringValue: "●●●" } } },
+        }],
+      },
+    },
+  });
+
+  const maskedSelection = result.item?.value;
+  if (!maskedSelection || maskedSelection === selected) {
+    throw new DlpSelectedTextNotFoundError();
+  }
+  return maskedSelection;
 }
 
 export async function remaskSelectedText(text: string, start: number, end: number, infoType: string): Promise<{
