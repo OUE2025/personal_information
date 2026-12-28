@@ -1,10 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { deleteDriveAttachment, driveAccessToken, uploadDriveAttachment } from "@/lib/google-drive";
+import { deleteDriveAttachment, driveAccessToken, getDriveAttachment, uploadDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
 
 import { attachmentParts, CHAT_FILE_MIMES, ChatAttachmentError } from "@/lib/chat-attachments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  const id = request.nextUrl.searchParams.get("id");
+  const mimeType = request.nextUrl.searchParams.get("type");
+  if (!id || !["image/png", "image/jpeg", "image/webp"].includes(mimeType ?? "")) return NextResponse.json({ error: "画像を確認できません。" }, { status: 400 });
+  try {
+    const token = await driveAccessToken(request.cookies.get("visit_report_drive")?.value);
+    const bytes = await getDriveAttachment(token, { id, name: "preview", mimeType: mimeType!, size: 0 } satisfies DriveAttachment);
+    return new Response(bytes as BodyInit, { headers: { "Content-Type": mimeType!, "Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff" } });
+  } catch {
+    return NextResponse.json({ error: "Driveから画像を読み込めませんでした。" }, { status: 502 });
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

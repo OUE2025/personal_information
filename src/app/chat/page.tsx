@@ -29,6 +29,7 @@ export default function ChatPage() {
   const [attachments, setAttachments] = useState<DriveAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [driveError, setDriveError] = useState("");
+  const [imageMode, setImageMode] = useState(false);
   const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -69,6 +70,25 @@ export default function ChatPage() {
   async function send(event?: FormEvent, preset?: string) {
     event?.preventDefault();
     const text = (preset ?? input).trim();
+    if (imageMode) {
+      if (!text || sending || uploading) return;
+      setSending(true); setError("");
+      try {
+        const response = await fetch("/api/chat/image", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: text }) });
+        const result = await response.json() as { attachment?: DriveAttachment; error?: string };
+        if (!response.ok || !result.attachment) throw new Error(result.error || "画像を作成できませんでした。");
+        const completed: Message[] = [...messages, { role: "user", text }, { role: "model", text: "画像を作成しました。", attachments: [result.attachment] }];
+        if (completed.length > 40) throw new Error("この会話の上限です。「新しいチャット」から続けてください。");
+        const title = chatTitle || text.slice(0, 64);
+        const saved = await fetch("/api/drive/chats", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ id: activeChatId || undefined, title, messages: completed }) });
+        const savedResult = await saved.json() as { id?: string; error?: string };
+        if (!saved.ok || !savedResult.id) throw new Error(savedResult.error || "画像はできましたが、Driveへの履歴保存に失敗しました。");
+        setMessages(completed); setChatTitle(title); setActiveChatId(savedResult.id); setInput("");
+        setChats((current) => [{ id: savedResult.id!, title, updatedAt: new Date().toISOString(), messages: completed }, ...current.filter((chat) => chat.id !== savedResult.id)]);
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "画像を作成できませんでした。"); }
+      finally { setSending(false); inputRef.current?.focus(); }
+      return;
+    }
     if ((!text && !attachments.length) || sending || uploading || !selectedModel) return;
     const nextMessages: Message[] = [...messages, { role: "user", text, ...(attachments.length ? { attachments } : {}) }];
     if (nextMessages.length > 40) {
@@ -237,6 +257,7 @@ export default function ChatPage() {
                     <p className="chat-speaker">{message.role === "user" ? "あなた" : message.modelName ?? "Vertex AI"}</p>
                     <div className="chat-bubble">{message.text}</div>
                     {message.attachments?.map((file) => <span className="chat-attachment-chip" key={file.id}>📎 {file.name}</span>)}
+                    {message.attachments?.filter((file) => file.mimeType.startsWith("image/")).map((file) => <img className="chat-generated-image" key={`preview-${file.id}`} src={`/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}`} alt={file.name} />)}
                   </div>
                 </article>
               ))}
@@ -255,7 +276,7 @@ export default function ChatPage() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }}
-              placeholder="メッセージを入力…（Enterで送信、Shift + Enterで改行）"
+              placeholder={imageMode ? "作りたい画像を説明してください…" : "メッセージを入力…（Enterで送信、Shift + Enterで改行）"}
               aria-label="Vertex AIへのメッセージ"
               maxLength={12_000}
               rows={2}
@@ -264,8 +285,9 @@ export default function ChatPage() {
             <input ref={fileRef} className="chat-file-input" type="file" multiple accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,application/zip,.zip,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(event) => void attachFiles(event.target.files)} />
             {attachments.length > 0 && <div className="chat-pending-files">{attachments.map((file) => <span key={file.id}>📎 {file.name}<button type="button" aria-label={`${file.name}を添付から外す`} onClick={() => removePendingAttachment(file)}>×</button></span>)}</div>}
             <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
-              <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>
-              <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || (!input.trim() && !attachments.length) || !selectedModel}>{sending ? <><span className="spinner" />送信中</> : <>送信 <span aria-hidden="true">↑</span></>}</button>
+              {!imageMode && <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>}
+              <button className="chat-clear" type="button" onClick={() => setImageMode((current) => !current)} disabled={sending || uploading}>{imageMode ? "画像作成モード" : "画像を作成"}</button>
+              <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || !input.trim() || (!imageMode && !selectedModel)}>{sending ? <><span className="spinner" />{imageMode ? "作成中" : "送信中"}</> : <>{imageMode ? "画像を作成" : "送信"} <span aria-hidden="true">↑</span></>}</button>
             </div></div>
           </form>
           <p className="chat-footnote">送信ボタンを押すと、文章と添付ファイルの内容をVertex AIへ送信します。ZIPは中のPDF・TXT・MD・PNG・JPG・WEBPを展開して送ります（入れ子・パスワード付きZIPは対象外）。添付は1件15MBまで、会話全体で5件、展開後は合計20MB・30ファイルまでです。チャット履歴と添付ファイルはGoogle Driveの「Vertex AI チャット履歴」フォルダに保存され、アプリから削除するとDriveから完全に削除します。</p>
