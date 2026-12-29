@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "visit_report_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 3;
@@ -80,4 +80,37 @@ export function isValidSessionToken(token: string | undefined, now = Date.now())
     return false;
   }
   return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+export function isMaskingBasicAuthConfigured(): boolean {
+  return Boolean(process.env.MASKING_BASIC_AUTH_ID?.trim() && process.env.MASKING_BASIC_AUTH_PASSWORD);
+}
+
+function sha256(value: string): Buffer {
+  return createHash("sha256").update(value, "utf8").digest();
+}
+
+export function isValidMaskingBasicAuth(authorizationHeader: string | null): boolean {
+  if (!isMaskingBasicAuthConfigured() || !authorizationHeader) return false;
+  const match = authorizationHeader.match(/^Basic\s+([A-Za-z0-9+/=]+)$/i);
+  if (!match) return false;
+
+  let decoded: string;
+  try {
+    decoded = Buffer.from(match[1], "base64").toString("utf8");
+  } catch {
+    return false;
+  }
+
+  const separatorIndex = decoded.indexOf(":");
+  if (separatorIndex === -1) return false;
+
+  const id = decoded.slice(0, separatorIndex);
+  const password = decoded.slice(separatorIndex + 1);
+  const expectedId = process.env.MASKING_BASIC_AUTH_ID ?? "";
+  const expectedPassword = process.env.MASKING_BASIC_AUTH_PASSWORD ?? "";
+
+  const idMatches = timingSafeEqual(sha256(id), sha256(expectedId));
+  const passwordMatches = timingSafeEqual(sha256(password), sha256(expectedPassword));
+  return idMatches && passwordMatches;
 }
