@@ -437,7 +437,6 @@ export default function MaskingClient() {
               )}
 
               <div className={styles.actions}>
-                <span>この処理ではVertex AIを使用しません。</span>
                 <div className={styles.actionButtons}>
                   <button
                     className={`${styles.button} ${styles.buttonSecondary}`}
@@ -579,7 +578,6 @@ export default function MaskingClient() {
               </div>
             )}
             <div className={styles.actions}>
-              <span>この処理ではVertex AIを使用しません。</span>
               <div className={styles.actionButtons}>
                 <button
                   className={`${styles.button} ${styles.buttonSecondary}`}
