@@ -344,8 +344,7 @@ export default function MaskingClient() {
         </div>
 
         {activeMode === "file" ? (
-          <>
-            <section className={styles.card} aria-labelledby="upload-heading">
+          <section className={styles.card} aria-labelledby="upload-heading">
               <div className={styles.cardHeading}>
                 <span className={styles.step}>01</span>
                 <div>
@@ -465,25 +464,6 @@ export default function MaskingClient() {
                 </div>
               </div>
             </section>
-
-            <section className={styles.info} aria-label="ファイル処理の説明">
-              <div>
-                <span>01</span>
-                <strong>ファイル内の文字情報を抽出</strong>
-                <p>TXT・MD・Word・Excelをサーバー上で一時的に読み取ります。Excelは非表示シート、コメント、リンクも処理対象です。</p>
-              </div>
-              <div>
-                <span>02</span>
-                <strong>Sensitive Data Protectionで検出・トークン化</strong>
-                <p>個人情報を検出してトークンへ変換し、そのトークンはダウンロードファイル内で「●●●」に置き換えます。</p>
-              </div>
-              <div>
-                <span>03</span>
-                <strong>マスキング済みファイルを作成</strong>
-                <p>元と同じ拡張子で書き出します。Wordや複雑なExcelの書式・機能が一部変化する場合があります。画像内の文字はOCRしないため、処理されません。</p>
-              </div>
-            </section>
-          </>
         ) : (
           <section className={`${styles.card} ${styles.textCard}`} aria-labelledby="text-mask-heading">
             <div className={styles.cardHeading}>
@@ -609,7 +589,7 @@ export default function MaskingClient() {
         )}
 
         <footer className={styles.footer}>
-          <span>訪問看護記録 下書き支援</span>
+          <span>株式会社プラスワン</span>
         </footer>
       </main>
     </div>
