@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json() as Partial<DriveChat>;
-    if (typeof body.title !== "string" || !body.title.trim() || !Array.isArray(body.messages) || body.messages.length > 40) {
+    if (typeof body.title !== "string" || !body.title.trim() || !Array.isArray(body.messages) || body.messages.length > 100) {
       return NextResponse.json({ error: "チャットの内容を確認してください。" }, { status: 400, headers });
     }
     const result = await saveDriveChat(await driveAccessToken(request.cookies.get("visit_report_drive")?.value), { id: typeof body.id === "string" ? body.id : undefined, title: body.title.slice(0, 120), updatedAt: new Date().toISOString(), messages: body.messages as DriveChat["messages"] });

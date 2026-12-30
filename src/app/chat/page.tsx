@@ -1,21 +1,55 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RegisteredNamesMenu } from "@/components/registered-names-menu";
 import { LogoutButton } from "@/components/logout-button";
 import { SiteFooterLinks } from "@/components/site-footer-links";
 import type { VertexChatModel } from "@/lib/vertex-chat";
 import type { DriveAttachment, DriveChat } from "@/lib/google-drive";
+import styles from "./chat.module.css";
 
 type Message = { role: "user" | "model"; text: string; modelName?: string; attachments?: DriveAttachment[] };
 type ModelList = { configured?: boolean; models?: VertexChatModel[]; defaultModel?: string; error?: string };
+
+const DEFAULT_SIDEBAR_WIDTH = 280;
+const MIN_SIDEBAR_WIDTH = 200;
+const MAX_SIDEBAR_WIDTH = 520;
 
 const starters = [
   "訪問看護記録の書き方で、観察と評価を分けるコツを教えて",
   "この文章を読みやすく整える時の観点を3つ挙げて",
   "AIとのチャットで個人情報を扱う時の注意点を教えて",
 ];
+
+function isTouchMobileDevice() {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia("(pointer: coarse)").matches ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+}
+
+function SparkleIcon({ pulsing = false, size = 26 }: { pulsing?: boolean; size?: number }) {
+  const gradId = pulsing ? "gemini-sparkle-pulse" : "gemini-sparkle-static";
+  return (
+    <span className={`${styles.sparkleIcon}${pulsing ? ` ${styles.sparkleIconPulsing}` : ""}`} aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 28 28" fill="none">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#4285F4" />
+            <stop offset="50%" stopColor="#9B72CB" />
+            <stop offset="100%" stopColor="#D96570" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M14 2C14 8.627 19.373 14 26 14C19.373 14 14 19.373 14 26C14 19.373 8.627 14 2 14C8.627 14 14 8.627 14 2Z"
+          fill={`url(#${gradId})`}
+        />
+      </svg>
+    </span>
+  );
+}
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -33,8 +67,14 @@ export default function ChatPage() {
   const [driveError, setDriveError] = useState("");
   const [imageMode, setImageMode] = useState(false);
   const [deletingChatId, setDeletingChatId] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -68,7 +108,61 @@ export default function ChatPage() {
     setModelLoadAttempt((attempt) => attempt + 1);
   }
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, sending]);
+  function scrollToBottom(behavior: ScrollBehavior = "smooth") {
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior });
+  }
+
+  useEffect(() => {
+    if (messages.length === 0 && !sending) return;
+    scrollToBottom("smooth");
+  }, [messages, sending]);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizeCleanupRef.current?.();
+
+    const previousUserSelect = document.body.style.userSelect;
+    const previousCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    setResizingSidebar(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const maxWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 320));
+      const nextWidth = Math.min(maxWidth, Math.max(MIN_SIDEBAR_WIDTH, Math.round(moveEvent.clientX)));
+      setSidebarWidth(nextWidth);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      document.body.style.userSelect = previousUserSelect;
+      document.body.style.cursor = previousCursor;
+      setResizingSidebar(false);
+      resizeCleanupRef.current = null;
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  }
+
+  function toggleSidebar() {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 860px)").matches) {
+      setMobileSidebarOpen((open) => !open);
+    } else {
+      setSidebarOpen((open) => !open);
+    }
+  }
 
   async function send(event?: FormEvent, preset?: string) {
     event?.preventDefault();
@@ -77,16 +171,28 @@ export default function ChatPage() {
       if (!text || sending || uploading) return;
       setSending(true); setError("");
       try {
-        const response = await fetch("/api/chat/image", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: text }) });
-        const result = await response.json() as { attachment?: DriveAttachment; error?: string };
+        const currentAttachments = attachments;
+        const response = await fetch("/api/chat/image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: text,
+            ...(currentAttachments.length ? { attachments: currentAttachments } : {}),
+          }),
+        });
+        const result = await response.json() as { attachment?: DriveAttachment; model?: string; error?: string };
         if (!response.ok || !result.attachment) throw new Error(result.error || "画像を作成できませんでした。");
-        const completed: Message[] = [...messages, { role: "user", text }, { role: "model", text: "画像を作成しました。", attachments: [result.attachment] }];
-        if (completed.length > 40) throw new Error("この会話の上限です。「新しいチャット」から続けてください。");
+        const completed: Message[] = [
+          ...messages,
+          { role: "user", text, ...(currentAttachments.length ? { attachments: currentAttachments } : {}) },
+          { role: "model", text: "画像を作成しました。", modelName: result.model || "gemini-nano-banana-3", attachments: [result.attachment] },
+        ];
+        if (completed.length > 100) throw new Error("この会話の上限です。「新しいチャット」から続けてください。");
         const title = chatTitle || text.slice(0, 64);
         const saved = await fetch("/api/drive/chats", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ id: activeChatId || undefined, title, messages: completed }) });
         const savedResult = await saved.json() as { id?: string; error?: string };
         if (!saved.ok || !savedResult.id) throw new Error(savedResult.error || "画像はできましたが、Driveへの履歴保存に失敗しました。");
-        setMessages(completed); setChatTitle(title); setActiveChatId(savedResult.id); setInput("");
+        setMessages(completed); setAttachments([]); setChatTitle(title); setActiveChatId(savedResult.id); setInput("");
         setChats((current) => [{ id: savedResult.id!, title, updatedAt: new Date().toISOString(), messages: completed }, ...current.filter((chat) => chat.id !== savedResult.id)]);
       } catch (cause) { setError(cause instanceof Error ? cause.message : "画像を作成できませんでした。"); }
       finally { setSending(false); inputRef.current?.focus(); }
@@ -94,7 +200,7 @@ export default function ChatPage() {
     }
     if ((!text && !attachments.length) || sending || uploading || !selectedModel) return;
     const nextMessages: Message[] = [...messages, { role: "user", text, ...(attachments.length ? { attachments } : {}) }];
-    if (nextMessages.length > 40) {
+    if (nextMessages.length > 100) {
       setError("この会話の上限です。「新しい会話」から続けてください。");
       return;
     }
@@ -104,11 +210,23 @@ export default function ChatPage() {
     setSending(true);
     let replyReceived = false;
     try {
-      const apiMessages = nextMessages.map((message) =>
+      const normalizedMessages = nextMessages.map((message) =>
         message.role === "user"
           ? { role: message.role, text: message.text, ...(message.attachments?.length ? { attachments: message.attachments } : {}) }
           : { role: message.role, text: message.text },
       );
+      const maxTotalChars = 380_000;
+      const apiMessages: typeof normalizedMessages = [];
+      let totalChars = 0;
+      for (let i = normalizedMessages.length - 1; i >= 0; i -= 1) {
+        const current = normalizedMessages[i];
+        if (apiMessages.length > 0 && totalChars + current.text.length > maxTotalChars) break;
+        apiMessages.unshift(current);
+        totalChars += current.text.length;
+      }
+      while (apiMessages.length > 1 && apiMessages[0].role !== "user") {
+        apiMessages.shift();
+      }
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -153,6 +271,7 @@ export default function ChatPage() {
     setAttachments([]);
     setError("");
     setInput("");
+    setMobileSidebarOpen(false);
     inputRef.current?.focus();
   }
 
@@ -164,6 +283,7 @@ export default function ChatPage() {
     setAttachments([]);
     setError("");
     setInput("");
+    setMobileSidebarOpen(false);
   }
 
   async function removeChat(chat: DriveChat) {
@@ -225,129 +345,371 @@ export default function ChatPage() {
     void fetch(`/api/drive/attachments?id=${encodeURIComponent(file.id)}`, { method: "DELETE" });
   }
 
-  return (
-    <main className="chat-shell">
-      <header className="topbar chat-topbar">
-        <Link className="brand" href="/" aria-label="訪問看護記録 下書き支援へ戻る">
-          <span className="brand-mark" aria-hidden="true"><span /></span>
-          <span className="brand-text"><strong>訪問看護</strong><small>記録の下書き支援</small></span>
-        </Link>
-        <nav className="chat-nav" aria-label="ページ">
-          <span className="chat-nav-current">Vertex AI チャット</span>
-          <RegisteredNamesMenu />
-          <Link href="/file-mask">ファイルをマスキング ↗</Link>
-          <Link href="/">記録書作成デモへ <span aria-hidden="true">↗</span></Link>
-          <LogoutButton />
-        </nav>
-      </header>
+  function renderAttachments(list: DriveAttachment[]) {
+    return (
+      <div className={styles.attachmentList}>
+        {list.map((file) => {
+          const ext = (file.name.split(".").at(-1) || "FILE").toUpperCase().slice(0, 6);
+          const sizeLabel = file.size >= 1024 * 1024
+            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+            : file.size >= 1024
+              ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+              : file.size > 0
+                ? `${file.size} B`
+                : "";
+          const downloadUrl = `/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}&name=${encodeURIComponent(file.name)}&download=1`;
+          return (
+            <a className={styles.attachmentLink} key={file.id} href={downloadUrl} download={file.name}>
+              <span className={styles.attachmentBadge}>{ext}</span>
+              <span className={styles.attachmentInfo}>
+                <span className={styles.attachmentName}>{file.name}</span>
+                {sizeLabel && <small>{sizeLabel}</small>}
+              </span>
+              <span className={styles.attachmentAction}>ダウンロード ↓</span>
+            </a>
+          );
+        })}
+      </div>
+    );
+  }
 
-      <section className="chat-intro">
-        <p className="overline">VERTEX AI / CHAT DEMO</p>
-        <div className="chat-intro-row">
-          <div>
-            <h1>Vertex AIとチャット</h1>
-            <p className="intro-lede">メッセージを送り、会話の流れを確認するシンプルなデモです。</p>
+  return (
+    <div
+      className={styles.shell}
+      style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+    >
+      {mobileSidebarOpen && (
+        <button
+          type="button"
+          className={styles.backdrop}
+          aria-label="サイドバーを閉じる"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`${styles.sidebar}${!sidebarOpen ? ` ${styles.sidebarCollapsed}` : ""}${mobileSidebarOpen ? ` ${styles.sidebarMobileOpen}` : ""}${resizingSidebar ? ` ${styles.sidebarResizing}` : ""}`}
+        aria-label="保存済みチャット"
+      >
+        <div className={styles.sidebarInner}>
+          <div className={styles.sidebarTop}>
+            <button
+              type="button"
+              className={styles.iconButton}
+              onClick={toggleSidebar}
+              aria-label="サイドバーを折りたたむ"
+              title="メニュー"
+            >
+              ☰
+            </button>
+            <span className={styles.sidebarBrand}>
+              <SparkleIcon size={20} />
+              Vertex AI
+            </span>
+          </div>
+
+          <button
+            className={styles.newChatButton}
+            type="button"
+            onClick={startNewChat}
+            disabled={sending}
+          >
+            <span className={styles.newChatPlus} aria-hidden="true">＋</span>
+            <span>チャットを新規作成</span>
+          </button>
+
+          <div className={styles.historySection}>
+            <p className={styles.historyLabel}>最近のチャット</p>
+            {driveError && (
+              <div className={styles.driveConnect}>
+                <p>{driveError}</p>
+                <a href="/api/auth/google">Google Driveに接続</a>
+              </div>
+            )}
+            <div className={styles.historyList}>
+              {chats.map((chat) => (
+                <div
+                  className={`${styles.historyItem}${chat.id === activeChatId ? ` ${styles.historyItemActive}` : ""}`}
+                  key={chat.id}
+                >
+                  <button
+                    className={styles.historyOpenButton}
+                    type="button"
+                    onClick={() => openChat(chat)}
+                    disabled={sending || Boolean(deletingChatId)}
+                  >
+                    <strong>{chat.title}</strong>
+                    <small>{new Date(chat.updatedAt).toLocaleDateString("ja-JP")}</small>
+                  </button>
+                  <button
+                    className={styles.historyDeleteButton}
+                    type="button"
+                    aria-label={`${chat.title}をDriveから完全削除`}
+                    onClick={() => void removeChat(chat)}
+                    disabled={sending || Boolean(deletingChatId)}
+                  >
+                    {deletingChatId === chat.id ? "削除中…" : "削除"}
+                  </button>
+                </div>
+              ))}
+              {!driveError && chats.length === 0 && (
+                <p className={styles.historyEmpty}>保存済みのチャットはありません。</p>
+              )}
+            </div>
+          </div>
+
+          <div className={styles.sidebarFooter}>
+            <nav className={styles.sidebarLinks} aria-label="ページ">
+              <RegisteredNamesMenu />
+              <Link className={styles.sidebarLink} href="/file-mask">ファイルをマスキング ↗</Link>
+              <Link className={styles.sidebarLink} href="/">記録書作成デモ ↗</Link>
+            </nav>
+            <div className={styles.sidebarLegal}>
+              <SiteFooterLinks />
+            </div>
+            <div className={styles.sidebarLogout}>
+              <LogoutButton />
+            </div>
           </div>
         </div>
-      </section>
-
-      <div className="chat-drive-layout">
-      <aside className="chat-history" aria-label="保存済みチャット">
-        <div className="chat-history-heading"><h2>チャット履歴</h2><button className="button button-secondary" type="button" onClick={startNewChat} disabled={sending}>新しいチャット</button></div>
-        {driveError && <div className="chat-drive-connect"><p>{driveError}</p><a href="/api/auth/google">Google Driveに接続</a></div>}
-        <div className="chat-history-list">{chats.map((chat) => <div className={`chat-history-item${chat.id === activeChatId ? " active" : ""}`} key={chat.id}><button type="button" onClick={() => openChat(chat)} disabled={sending || Boolean(deletingChatId)}><strong>{chat.title}</strong><small>{new Date(chat.updatedAt).toLocaleDateString("ja-JP")}</small></button><button className="chat-history-delete" type="button" aria-label={`${chat.title}をDriveから完全削除`} onClick={() => void removeChat(chat)} disabled={sending || Boolean(deletingChatId)}>{deletingChatId === chat.id ? "削除中…" : "削除"}</button></div>)}{!driveError && chats.length === 0 && <p className="chat-history-empty">保存済みのチャットはありません。</p>}</div>
       </aside>
-      <section className="chat-workspace" aria-label="Vertex AIチャット">
-        <div className="chat-model-picker">
-          <label htmlFor="chat-model">使用モデル</label>
-          <select id="chat-model" value={selectedModel?.id ?? ""} onChange={(event) => setModelId(event.target.value)} disabled={sending || !modelList?.models?.length}>
-            {!modelList?.models?.length && <option value="">{modelList ? "選択できるモデルなし" : "モデルを確認中…"}</option>}
-            {modelList?.models?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-          {modelList && <button className="chat-clear" type="button" onClick={reloadModels} disabled={sending}>一覧を再読み込み</button>}
-          {modelList?.error && <p className="error-message" role="alert">{modelList.error}</p>}
-        </div>
-        <div className="chat-transcript" aria-live="polite">
+
+      {sidebarOpen && (
+        <div
+          className={`${styles.sidebarResizer}${resizingSidebar ? ` ${styles.sidebarResizerActive}` : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="左メニューの幅を変更"
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          aria-valuenow={sidebarWidth}
+          tabIndex={0}
+          title="ドラッグして幅を調整（ダブルクリックで初期幅に戻す）"
+          onPointerDown={startSidebarResize}
+          onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setSidebarWidth((current) => Math.max(MIN_SIDEBAR_WIDTH, current - 16));
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              const maxWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 320));
+              setSidebarWidth((current) => Math.min(maxWidth, current + 16));
+            }
+          }}
+        />
+      )}
+
+      <main className={styles.main} aria-label="Vertex AIチャット">
+        <header className={styles.topbar}>
+          <div className={styles.topbarLeft}>
+            <button
+              type="button"
+              className={styles.iconButton}
+              onClick={toggleSidebar}
+              aria-label="サイドバーを開閉"
+              title="メニュー"
+            >
+              ☰
+            </button>
+            <span className={styles.topbarTitle}>Vertex AI</span>
+            <div className={styles.modelPill}>
+              <select
+                id="chat-model"
+                className={styles.modelSelect}
+                aria-label="使用モデル"
+                value={selectedModel?.id ?? ""}
+                onChange={(event) => setModelId(event.target.value)}
+                disabled={sending || !modelList?.models?.length}
+              >
+                {!modelList?.models?.length && (
+                  <option value="">{modelList ? "選択できるモデルなし" : "モデルを確認中…"}</option>
+                )}
+                {modelList?.models?.map(({ id, name }) => (
+                  <option key={id} value={id}>{name}</option>
+                ))}
+              </select>
+            </div>
+            {modelList && (
+              <button
+                className={styles.reloadButton}
+                type="button"
+                onClick={reloadModels}
+                disabled={sending}
+              >
+                再読み込み
+              </button>
+            )}
+          </div>
+          <div className={styles.topbarRight}>
+            <span className={styles.safetyBadge} title="Sensitive Data Protectionを使いません。実在の個人情報や機密情報は入力しないでください。">
+              DLP不使用・個人情報入力不可
+            </span>
+          </div>
+        </header>
+
+        {modelList?.error && (
+          <p className={styles.modelError} role="alert">{modelList.error}</p>
+        )}
+
+        <div ref={transcriptRef} className={styles.transcript} aria-live="polite">
           {messages.length === 0 ? (
-            <div className="chat-empty">
-              <span className="chat-empty-icon" aria-hidden="true">＋</span>
-              <h2>何を聞いてみますか？</h2>
-              <p>下の入力欄からメッセージを送ると、Vertex AIが返答します。</p>
-              <div className="chat-starters">
-                {starters.map((starter) => <button type="button" key={starter} onClick={() => void send(undefined, starter)} disabled={sending || !selectedModel}>{starter}<span aria-hidden="true">→</span></button>)}
+            <div className={styles.empty}>
+              <h1 className={styles.greeting}>こんにちは</h1>
+              <p className={styles.emptySubtitle}>今日はどのようなお手伝いをしましょうか？</p>
+              <div className={styles.starterGrid}>
+                {starters.map((starter) => (
+                  <button
+                    className={styles.starterCard}
+                    type="button"
+                    key={starter}
+                    onClick={() => void send(undefined, starter)}
+                    disabled={sending || !selectedModel}
+                  >
+                    <span>{starter}</span>
+                    <span className={styles.starterArrow} aria-hidden="true">→</span>
+                  </button>
+                ))}
               </div>
             </div>
           ) : (
-            <div className="chat-messages">
-              {messages.map((message, index) => (
-                <article className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
-                  <div className="chat-avatar" aria-hidden="true">{message.role === "user" ? "作" : "AI"}</div>
-                  <div className="chat-message-body">
-                    <p className="chat-speaker">{message.role === "user" ? "あなた" : message.modelName ?? "Vertex AI"}</p>
-                    <div className="chat-bubble">{message.text}</div>
-                    {message.attachments && message.attachments.length > 0 && (
-                      <div className="chat-attachment-list">
-                        {message.attachments.map((file) => {
-                          const ext = (file.name.split(".").at(-1) || "FILE").toUpperCase().slice(0, 6);
-                          const sizeLabel = file.size >= 1024 * 1024
-                            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-                            : file.size >= 1024
-                              ? `${Math.max(1, Math.round(file.size / 1024))} KB`
-                              : file.size > 0
-                                ? `${file.size} B`
-                                : "";
-                          const downloadUrl = `/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}&name=${encodeURIComponent(file.name)}&download=1`;
-                          return (
-                            <a className="chat-attachment-link" key={file.id} href={downloadUrl} download={file.name}>
-                              <span className="chat-attachment-badge">{ext}</span>
-                              <span className="chat-attachment-info">
-                                <span className="chat-attachment-name">{file.name}</span>
-                                {sizeLabel && <small>{sizeLabel}</small>}
-                              </span>
-                              <span className="chat-attachment-action">ダウンロード ↓</span>
-                            </a>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {message.attachments?.filter((file) => file.mimeType.startsWith("image/")).map((file) => <img className="chat-generated-image" key={`preview-${file.id}`} src={`/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}`} alt={file.name} />)}
+            <div className={styles.messages}>
+              {messages.map((message, index) =>
+                message.role === "user" ? (
+                  <article className={styles.messageUser} key={`user-${index}`}>
+                    {message.text && <div className={styles.userBubble}>{message.text}</div>}
+                    {message.attachments && message.attachments.length > 0 && renderAttachments(message.attachments)}
+                  </article>
+                ) : (
+                  <article className={styles.messageModel} key={`model-${index}`}>
+                    <SparkleIcon size={26} />
+                    <div className={styles.modelBody}>
+                      <p className={styles.modelName}>{message.modelName ?? "Vertex AI"}</p>
+                      <div className={styles.modelText}>{message.text}</div>
+                      {message.attachments && message.attachments.length > 0 && renderAttachments(message.attachments)}
+                      {message.attachments
+                        ?.filter((file) => file.mimeType.startsWith("image/"))
+                        .map((file) => (
+                          <img
+                            className={styles.generatedImage}
+                            key={`preview-${file.id}`}
+                            src={`/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}`}
+                            alt={file.name}
+                          />
+                        ))}
+                    </div>
+                  </article>
+                ),
+              )}
+              {sending && (
+                <article className={styles.messageModel}>
+                  <SparkleIcon pulsing size={26} />
+                  <div className={styles.modelBody}>
+                    <p className={styles.modelName}>Vertex AI</p>
+                    <div className={styles.typing}>
+                      <span className={styles.typingDot} />
+                      <span className={styles.typingDot} />
+                      <span className={styles.typingDot} />
+                      <span>考えています…</span>
+                    </div>
                   </div>
                 </article>
-              ))}
-              {sending && <article className="chat-message model"><div className="chat-avatar" aria-hidden="true">AI</div><div className="chat-message-body"><p className="chat-speaker">Vertex AI</p><div className="chat-bubble chat-typing"><i /><i /><i /><span>考えています</span></div></div></article>}
+              )}
             </div>
           )}
           <div ref={bottomRef} />
         </div>
 
-        <div className="chat-compose-area">
-          <div className="chat-safety"><span aria-hidden="true">!</span><p><strong>このページではSensitive Data Protectionを使いません。</strong>入力した文章はそのままVertex AIへ送信されます。実在する患者・家族・職員の個人情報や機密情報は入力しないでください。</p></div>
-          {error && <p className="error-message" role="alert">{error}</p>}
-          <form className="chat-compose" onSubmit={(event) => void send(event)}>
+        <div className={styles.composerWrap}>
+          {messages.length > 0 && (
+            <button
+              className={styles.scrollBottomButton}
+              type="button"
+              onClick={() => scrollToBottom("smooth")}
+              aria-label="会話の一番下へ移動"
+            >
+              ↓ 一番下へ
+            </button>
+          )}
+          {error && <p className={styles.composerError} role="alert">{error}</p>}
+          <form className={styles.composerBox} onSubmit={(event) => void send(event)}>
             <textarea
               ref={inputRef}
+              className={styles.composerTextarea}
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }}
-              placeholder={imageMode ? "作りたい画像を説明してください…" : "メッセージを入力…（Enterで送信、Shift + Enterで改行）"}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.shiftKey) return;
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (isTouchMobileDevice()) return;
+                event.preventDefault();
+                void send();
+              }}
+              placeholder={imageMode ? "作りたい画像を説明してください（添付ファイルの参照もできます）…" : "Vertex AIに相談する…"}
               aria-label="Vertex AIへのメッセージ"
-              maxLength={12_000}
+              maxLength={50_000}
               rows={2}
               disabled={sending}
             />
-            <input ref={fileRef} className="chat-file-input" type="file" multiple accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,application/zip,.zip,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(event) => void attachFiles(event.target.files)} />
-            {attachments.length > 0 && <div className="chat-pending-files">{attachments.map((file) => <span key={file.id}>📎 {file.name}<button type="button" aria-label={`${file.name}を添付から外す`} onClick={() => removePendingAttachment(file)}>×</button></span>)}</div>}
-            <div className="chat-compose-foot"><span>{input.length.toLocaleString("ja-JP")} / 12,000</span><div>
-              {!imageMode && <button className="chat-clear" type="button" onClick={() => fileRef.current?.click()} disabled={sending || uploading}>{uploading ? "Driveに保存中…" : "ファイルを添付"}</button>}
-              <button className={`chat-clear chat-image-mode-toggle${imageMode ? " is-active" : ""}`} type="button" onClick={() => setImageMode((current) => !current)} disabled={sending || uploading}>{imageMode ? "テキスト入力に戻る" : "✦ 画像を作成"}</button>
-              <button className="button button-primary chat-send" type="submit" disabled={sending || uploading || !input.trim() || (!imageMode && !selectedModel)}>{sending ? <><span className="spinner" />{imageMode ? "作成中" : "送信中"}</> : <>{imageMode ? "画像を作成" : "送信"} <span aria-hidden="true">↑</span></>}</button>
-            </div></div>
+            <input
+              ref={fileRef}
+              className={styles.fileInput}
+              type="file"
+              multiple
+              accept="application/pdf,text/plain,text/markdown,image/png,image/jpeg,image/webp,application/zip,.zip,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"
+              onChange={(event) => void attachFiles(event.target.files)}
+            />
+            {attachments.length > 0 && (
+              <div className={styles.pendingFiles}>
+                {attachments.map((file) => (
+                  <span className={styles.pendingChip} key={file.id}>
+                    📎 {file.name}
+                    <button
+                      type="button"
+                      aria-label={`${file.name}を添付から外す`}
+                      onClick={() => removePendingAttachment(file)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className={styles.composerToolbar}>
+              <div className={styles.composerToolsLeft}>
+                <button
+                  className={styles.toolButton}
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={sending || uploading}
+                >
+                  {uploading ? "保存中…" : "＋ ファイルを添付"}
+                </button>
+                <button
+                  className={`${styles.toolButton}${imageMode ? ` ${styles.toolButtonActive}` : ""}`}
+                  type="button"
+                  onClick={() => setImageMode((current) => !current)}
+                  disabled={sending || uploading}
+                >
+                  {imageMode ? "← テキストに戻る" : "✦ 画像を作成"}
+                </button>
+                <span className={styles.charCount}>{input.length.toLocaleString("ja-JP")} / 50,000</span>
+              </div>
+              <button
+                className={styles.sendButton}
+                type="submit"
+                aria-label={imageMode ? "画像を作成" : "送信"}
+                disabled={sending || uploading || !input.trim() || (!imageMode && !selectedModel)}
+              >
+                {sending ? <span className={styles.sendSpinner} /> : "↑"}
+              </button>
+            </div>
           </form>
-          <p className="chat-footnote">送信ボタンを押すと、文章と添付ファイルの内容をVertex AIへ送信します。ZIPは中のPDF・TXT・MD・PNG・JPG・WEBPを展開して送ります（入れ子・パスワード付きZIPは対象外）。添付は1件15MBまで、会話全体で5件、展開後は合計20MB・30ファイルまでです。チャット履歴と添付ファイルはGoogle Driveの「Vertex AI チャット履歴」フォルダに保存され、アプリから削除するとDriveから完全に削除します。</p>
+          <p className={styles.disclaimer}>
+            このページではDLPを使いません。実在の個人情報は入力しないでください。添付・生成ファイルと履歴はGoogle Driveへ保存されます（生成内容は参考情報です）。
+          </p>
         </div>
-      </section>
-      </div>
-      <footer className="page-footer chat-footer"><div><span className="footer-rule" /><span>VERTEX AI ONLY · NO DLP</span></div><p>生成内容は参考情報です。必要に応じて内容を確認してください。</p><SiteFooterLinks /></footer>
-    </main>
+      </main>
+    </div>
   );
 }

@@ -17,6 +17,10 @@ type ChatMessage = { role: "user" | "model"; text: string; attachments?: DriveAt
 
 const headers = { "Cache-Control": "no-store, private" };
 const configurationError = "VERTEX_AI_API_KEYとGOOGLE_CLOUD_PROJECTを設定してください。";
+const MAX_MESSAGES = 100;
+const MAX_USER_MESSAGE_LENGTH = 50_000;
+const MAX_MODEL_MESSAGE_LENGTH = 100_000;
+const MAX_TOTAL_LENGTH = 400_000;
 
 export async function GET() {
   try {
@@ -41,8 +45,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json() as { messages?: unknown; model?: unknown };
-    if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 40) {
-      return NextResponse.json({ error: "会話の内容を確認してください（1〜40件）。" }, { status: 400 });
+    if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > MAX_MESSAGES) {
+      return NextResponse.json({ error: `会話の内容を確認してください（1〜${MAX_MESSAGES}件）。` }, { status: 400 });
     }
     const messages: ChatMessage[] = [];
     let totalLength = 0;
@@ -57,8 +61,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "メッセージの内容を確認してください。" }, { status: 400 });
       }
       totalLength += message.text.length;
-      if (message.text.length > 12_000 || totalLength > 40_000) {
-        return NextResponse.json({ error: "会話は1件12,000文字、合計40,000文字以内にしてください。" }, { status: 413 });
+      const perMessageLimit = message.role === "user" ? MAX_USER_MESSAGE_LENGTH : MAX_MODEL_MESSAGE_LENGTH;
+      if (message.text.length > perMessageLimit || totalLength > MAX_TOTAL_LENGTH) {
+        return NextResponse.json({ error: "会話は1件50,000文字、合計400,000文字以内にしてください。" }, { status: 413 });
       }
       let attachments: DriveAttachment[] = [];
       if (message.attachments !== undefined) {
