@@ -104,15 +104,26 @@ export default function ChatPage() {
     setSending(true);
     let replyReceived = false;
     try {
+      const apiMessages = nextMessages.map((message) =>
+        message.role === "user"
+          ? { role: message.role, text: message.text, ...(message.attachments?.length ? { attachments: message.attachments } : {}) }
+          : { role: message.role, text: message.text },
+      );
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMessages, model: selectedModel.id }),
+        body: JSON.stringify({ messages: apiMessages, model: selectedModel.id }),
       });
-      const result = await response.json() as { reply?: string; error?: string };
+      const result = await response.json() as { reply?: string; attachments?: DriveAttachment[]; error?: string };
       if (!response.ok || !result.reply) throw new Error(result.error || "返答を受け取れませんでした。");
       replyReceived = true;
-      const completed = [...nextMessages, { role: "model" as const, text: result.reply, modelName: selectedModel.name }];
+      const modelMessage: Message = {
+        role: "model",
+        text: result.reply,
+        modelName: selectedModel.name,
+        ...(result.attachments?.length ? { attachments: result.attachments } : {}),
+      };
+      const completed = [...nextMessages, modelMessage];
       const nextTitle = chatTitle || text.slice(0, 64) || attachments[0]?.name || "添付ファイルの相談";
       setMessages(completed);
       setAttachments([]);
@@ -182,7 +193,10 @@ export default function ChatPage() {
       if (fileRef.current) fileRef.current.value = "";
       return;
     }
-    const sentAttachmentCount = messages.reduce((total, message) => total + (message.attachments?.length ?? 0), 0);
+    const sentAttachmentCount = messages.reduce(
+      (total, message) => total + (message.role === "user" ? (message.attachments?.length ?? 0) : 0),
+      0,
+    );
     if (sentAttachmentCount + attachments.length + files.length > 5) { setError("会話全体で添付できるのは5件までです。"); return; }
     setUploading(true);
     setError("");
@@ -271,7 +285,31 @@ export default function ChatPage() {
                   <div className="chat-message-body">
                     <p className="chat-speaker">{message.role === "user" ? "あなた" : message.modelName ?? "Vertex AI"}</p>
                     <div className="chat-bubble">{message.text}</div>
-                    {message.attachments?.map((file) => <span className="chat-attachment-chip" key={file.id}>📎 {file.name}</span>)}
+                    {message.attachments && message.attachments.length > 0 && (
+                      <div className="chat-attachment-list">
+                        {message.attachments.map((file) => {
+                          const ext = (file.name.split(".").at(-1) || "FILE").toUpperCase().slice(0, 6);
+                          const sizeLabel = file.size >= 1024 * 1024
+                            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+                            : file.size >= 1024
+                              ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+                              : file.size > 0
+                                ? `${file.size} B`
+                                : "";
+                          const downloadUrl = `/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}&name=${encodeURIComponent(file.name)}&download=1`;
+                          return (
+                            <a className="chat-attachment-link" key={file.id} href={downloadUrl} download={file.name}>
+                              <span className="chat-attachment-badge">{ext}</span>
+                              <span className="chat-attachment-info">
+                                <span className="chat-attachment-name">{file.name}</span>
+                                {sizeLabel && <small>{sizeLabel}</small>}
+                              </span>
+                              <span className="chat-attachment-action">ダウンロード ↓</span>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
                     {message.attachments?.filter((file) => file.mimeType.startsWith("image/")).map((file) => <img className="chat-generated-image" key={`preview-${file.id}`} src={`/api/drive/attachments?id=${encodeURIComponent(file.id)}&type=${encodeURIComponent(file.mimeType)}`} alt={file.name} />)}
                   </div>
                 </article>

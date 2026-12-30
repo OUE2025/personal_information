@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { availableVertexChatModels, createVertexChatClient, preferredVertexChatModel } from "@/lib/vertex-chat";
-import { driveAccessToken, getDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
+import { driveAccessToken, getDriveAttachment, uploadDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
 import { attachmentParts, CHAT_FILE_MIMES, ChatAttachmentError, type AttachmentBudget } from "@/lib/chat-attachments";
+import {
+  ALLOWED_MODEL_ATTACHMENT_MIMES,
+  buildGeneratedFile,
+  CHAT_FILE_SYSTEM_INSTRUCTION,
+  extractGeneratedFiles,
+} from "@/lib/chat-generated-files";
 import type { NextRequest } from "next/server";
 
 export const runtime = "nodejs";
@@ -57,11 +63,21 @@ export async function POST(request: NextRequest) {
       let attachments: DriveAttachment[] = [];
       if (message.attachments !== undefined) {
         if (!Array.isArray(message.attachments) || message.attachments.length > 5) return NextResponse.json({ error: "1回のメッセージに添付できるのは5件までです。" }, { status: 400 });
-        attachments = message.attachments.map((value) => value as DriveAttachment);
-        if (attachments.length && message.role !== "user") return NextResponse.json({ error: "添付ファイルはユーザーのメッセージにだけ追加できます。" }, { status: 400 });
-        attachmentCount += attachments.length;
-        if (attachmentCount > 5) return NextResponse.json({ error: "会話全体で添付できるのは5件までです。" }, { status: 400 });
-        if (attachments.some((file) => !file || typeof file.id !== "string" || typeof file.name !== "string" || typeof file.mimeType !== "string" || !Object.values(CHAT_FILE_MIMES).includes(file.mimeType))) return NextResponse.json({ error: "添付ファイルの情報を確認してください。" }, { status: 400 });
+        const rawAttachments = message.attachments.map((value) => value as DriveAttachment);
+        if (message.role !== "user") {
+          const allModelAttachmentsValid = rawAttachments.every(
+            (file) => file && typeof file.id === "string" && typeof file.name === "string" && typeof file.mimeType === "string" && ALLOWED_MODEL_ATTACHMENT_MIMES.has(file.mimeType),
+          );
+          if (rawAttachments.length && !allModelAttachmentsValid) {
+            return NextResponse.json({ error: "添付ファイルはユーザーのメッセージにだけ追加できます。" }, { status: 400 });
+          }
+          attachments = [];
+        } else {
+          attachments = rawAttachments;
+          attachmentCount += attachments.length;
+          if (attachmentCount > 5) return NextResponse.json({ error: "会話全体で添付できるのは5件までです。" }, { status: 400 });
+          if (attachments.some((file) => !file || typeof file.id !== "string" || typeof file.name !== "string" || typeof file.mimeType !== "string" || !Object.values(CHAT_FILE_MIMES).includes(file.mimeType))) return NextResponse.json({ error: "添付ファイルの情報を確認してください。" }, { status: 400 });
+        }
       }
       messages.push({ role: message.role, text: message.text, attachments });
     }
@@ -94,11 +110,42 @@ export async function POST(request: NextRequest) {
     const response = await ai.models.generateContent({
       model,
       contents,
-      config: { maxOutputTokens: 4096 },
+      config: {
+        systemInstruction: CHAT_FILE_SYSTEM_INSTRUCTION,
+        maxOutputTokens: 8192,
+      },
     });
-    const reply = response.text?.trim();
-    if (!reply) throw new Error("Empty model response");
-    return NextResponse.json({ reply }, { headers: { "Cache-Control": "no-store, private" } });
+    const rawReply = response.text?.trim();
+    if (!rawReply) throw new Error("Empty model response");
+
+    const { reply, files } = extractGeneratedFiles(rawReply);
+    if (!files.length) {
+      return NextResponse.json({ reply }, { headers: { "Cache-Control": "no-store, private" } });
+    }
+
+    let uploadToken = driveToken;
+    if (!uploadToken) {
+      try {
+        uploadToken = await driveAccessToken(request.cookies.get("visit_report_drive")?.value);
+      } catch {
+        return NextResponse.json(
+          { error: "生成ファイルをGoogle Driveへ保存できませんでした。GoogleアカウントでログインしてDriveに接続してください。" },
+          { status: 502, headers },
+        );
+      }
+    }
+
+    const generatedAttachments: DriveAttachment[] = [];
+    for (const spec of files) {
+      const built = await buildGeneratedFile(spec);
+      const file = new File([built.bytes as BlobPart], built.name, { type: built.mimeType });
+      generatedAttachments.push(await uploadDriveAttachment(uploadToken, file));
+    }
+
+    return NextResponse.json(
+      { reply, attachments: generatedAttachments },
+      { headers: { "Cache-Control": "no-store, private" } },
+    );
   } catch (error) {
     if (error instanceof ChatAttachmentError) return NextResponse.json({ error: error.message }, { status: 400, headers });
     return NextResponse.json(

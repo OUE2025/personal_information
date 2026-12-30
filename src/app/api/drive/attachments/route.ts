@@ -2,20 +2,40 @@ import { NextResponse, type NextRequest } from "next/server";
 import { deleteDriveAttachment, driveAccessToken, getDriveAttachment, uploadDriveAttachment, type DriveAttachment } from "@/lib/google-drive";
 
 import { attachmentParts, CHAT_FILE_MIMES, ChatAttachmentError } from "@/lib/chat-attachments";
+import { ALLOWED_DOWNLOAD_MIMES, sanitizeDownloadFileName } from "@/lib/chat-generated-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const TEXT_DOWNLOAD_MIMES = new Set(["text/plain", "text/markdown", "text/csv"]);
+
 export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   const mimeType = request.nextUrl.searchParams.get("type");
-  if (!id || !["image/png", "image/jpeg", "image/webp"].includes(mimeType ?? "")) return NextResponse.json({ error: "画像を確認できません。" }, { status: 400 });
+  const requestedName = request.nextUrl.searchParams.get("name");
+  const isDownload = request.nextUrl.searchParams.get("download") === "1";
+
+  if (!id || !mimeType || !ALLOWED_DOWNLOAD_MIMES.has(mimeType)) {
+    return NextResponse.json({ error: "ファイルを確認できません。" }, { status: 400 });
+  }
+  const isImage = mimeType.startsWith("image/");
   try {
     const token = await driveAccessToken(request.cookies.get("visit_report_drive")?.value);
-    const bytes = await getDriveAttachment(token, { id, name: "preview", mimeType: mimeType!, size: 0 } satisfies DriveAttachment);
-    return new Response(bytes as BodyInit, { headers: { "Content-Type": mimeType!, "Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff" } });
+    const bytes = await getDriveAttachment(token, { id, name: "preview", mimeType, size: 0 } satisfies DriveAttachment);
+    const contentType = TEXT_DOWNLOAD_MIMES.has(mimeType) ? `${mimeType}; charset=utf-8` : mimeType;
+    const responseHeaders: Record<string, string> = {
+      "Content-Type": contentType,
+      "Cache-Control": "no-store, private",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (isDownload || !isImage) {
+      const safeName = sanitizeDownloadFileName(requestedName, mimeType);
+      const fallbackExt = safeName.split(".").at(-1) || "bin";
+      responseHeaders["Content-Disposition"] = `attachment; filename="download.${fallbackExt}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
+    }
+    return new Response(bytes as BodyInit, { headers: responseHeaders });
   } catch {
-    return NextResponse.json({ error: "Driveから画像を読み込めませんでした。" }, { status: 502 });
+    return NextResponse.json({ error: "Driveからファイルを読み込めませんでした。" }, { status: 502 });
   }
 }
 
