@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 
 export const SESSION_COOKIE_NAME = "visit_report_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 3;
+export const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 export const DRIVE_COOKIE_NAME = "visit_report_drive";
 
 export function isLoginConfigured(): boolean {
@@ -63,23 +64,117 @@ export function createSessionToken(now = Date.now()): string {
   return `${payload}.${signature}`;
 }
 
-export function isValidSessionToken(token: string | undefined, now = Date.now()): boolean {
-  if (!token || !isLoginConfigured()) return false;
-  const [version, expiry, signature, extra] = token.split(".");
-  if (version !== "v2" || !expiry || !signature || extra !== undefined || !/^\d+$/.test(expiry)) return false;
+function configuredPersistentGoogleEmails(): string[] {
+  const raw = process.env.GOOGLE_PERSISTENT_LOGIN_EMAILS ?? "";
+  return raw
+    .split(/[,;\s]+/)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
 
-  const expiresAt = Number(expiry);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Math.floor(now / 1000)) return false;
+export function isPersistentGoogleEmail(email: string | undefined | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return configuredPersistentGoogleEmails().includes(normalized);
+}
 
-  const payload = `${version}.${expiry}`;
-  const expected = digest(payload);
-  let received: Buffer;
-  try {
-    received = Buffer.from(signature, "base64url");
-  } catch {
-    return false;
+function persistentEmailTag(email: string): string {
+  return digest(`persistent-email:${email.trim().toLowerCase()}`).toString("base64url").slice(0, 22);
+}
+
+export function createPersistentSessionToken(email: string, now = Date.now()): string {
+  const expiresAt = Math.floor(now / 1000) + PERSISTENT_SESSION_MAX_AGE_SECONDS;
+  const tag = persistentEmailTag(email);
+  const payload = `v2p.${expiresAt}.${tag}`;
+  const signature = digest(payload).toString("base64url");
+  return `${payload}.${signature}`;
+}
+
+export function refreshPersistentSessionTokenFromTag(emailTag: string, now = Date.now()): string {
+  const expiresAt = Math.floor(now / 1000) + PERSISTENT_SESSION_MAX_AGE_SECONDS;
+  const payload = `v2p.${expiresAt}.${emailTag}`;
+  const signature = digest(payload).toString("base64url");
+  return `${payload}.${signature}`;
+}
+
+export type SessionInspection = {
+  valid: boolean;
+  persistent: boolean;
+  shouldRefresh: boolean;
+  emailTag?: string;
+};
+
+export function inspectSessionToken(token: string | undefined, now = Date.now()): SessionInspection {
+  if (!token || !isLoginConfigured()) {
+    return { valid: false, persistent: false, shouldRefresh: false };
   }
-  return received.length === expected.length && timingSafeEqual(received, expected);
+
+  const parts = token.split(".");
+  const nowSeconds = Math.floor(now / 1000);
+
+  if (parts[0] === "v2" && parts.length === 3) {
+    const [, expiry, signature] = parts;
+    if (!expiry || !signature || !/^\d+$/.test(expiry)) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    const expiresAt = Number(expiry);
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowSeconds) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    const payload = `v2.${expiry}`;
+    const expected = digest(payload);
+    let received: Buffer;
+    try {
+      received = Buffer.from(signature, "base64url");
+    } catch {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    const valid = received.length === expected.length && timingSafeEqual(received, expected);
+    return { valid, persistent: false, shouldRefresh: false };
+  }
+
+  if (parts[0] === "v2p" && parts.length === 4) {
+    const [, expiry, emailTag, signature] = parts;
+    if (!expiry || !emailTag || !signature || !/^\d+$/.test(expiry) || !/^[A-Za-z0-9_-]{16,32}$/.test(emailTag)) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    const expiresAt = Number(expiry);
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowSeconds) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    const payload = `v2p.${expiry}.${emailTag}`;
+    const expected = digest(payload);
+    let received: Buffer;
+    try {
+      received = Buffer.from(signature, "base64url");
+    } catch {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+    if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+
+    const allowedTags = configuredPersistentGoogleEmails().map(persistentEmailTag);
+    const receivedTagBuf = Buffer.from(emailTag, "utf8");
+    const tagAllowed = allowedTags.some((allowed) => {
+      const allowedBuf = Buffer.from(allowed, "utf8");
+      return allowedBuf.length === receivedTagBuf.length && timingSafeEqual(allowedBuf, receivedTagBuf);
+    });
+    if (!tagAllowed) {
+      return { valid: false, persistent: false, shouldRefresh: false };
+    }
+
+    const remainingSeconds = expiresAt - nowSeconds;
+    const shouldRefresh = remainingSeconds < PERSISTENT_SESSION_MAX_AGE_SECONDS - 60 * 60 * 24;
+    return { valid: true, persistent: true, shouldRefresh, emailTag };
+  }
+
+  return { valid: false, persistent: false, shouldRefresh: false };
+}
+
+export function isValidSessionToken(token: string | undefined, now = Date.now()): boolean {
+  return inspectSessionToken(token, now).valid;
 }
 
 export function isMaskingBasicAuthConfigured(): boolean {

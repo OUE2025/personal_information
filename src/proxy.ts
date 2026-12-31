@@ -1,9 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  DRIVE_COOKIE_NAME,
+  inspectSessionToken,
   isLoginConfigured,
   isMaskingBasicAuthConfigured,
   isValidMaskingBasicAuth,
-  isValidSessionToken,
+  PERSISTENT_SESSION_MAX_AGE_SECONDS,
+  refreshPersistentSessionTokenFromTag,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
 
@@ -43,15 +46,38 @@ export function proxy(request: NextRequest) {
     });
   }
 
+  const session = inspectSessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+
   if (OPEN_PATHS.has(pathname)) {
-    if (pathname === "/login" && isValidSessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value)) {
+    if (pathname === "/login" && session.valid) {
       return NextResponse.redirect(new URL("/", request.url));
     }
     return NextResponse.next();
   }
 
-  const authenticated = isValidSessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
-  if (authenticated) return NextResponse.next();
+  if (session.valid) {
+    const response = NextResponse.next();
+    if (session.persistent && session.shouldRefresh && session.emailTag) {
+      response.cookies.set(SESSION_COOKIE_NAME, refreshPersistentSessionTokenFromTag(session.emailTag), {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: PERSISTENT_SESSION_MAX_AGE_SECONDS,
+      });
+      const existingDriveCookie = request.cookies.get(DRIVE_COOKIE_NAME)?.value;
+      if (existingDriveCookie) {
+        response.cookies.set(DRIVE_COOKIE_NAME, existingDriveCookie, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: "/",
+          maxAge: PERSISTENT_SESSION_MAX_AGE_SECONDS,
+        });
+      }
+    }
+    return response;
+  }
 
   if (pathname.startsWith("/api/")) {
     return NextResponse.json(
