@@ -16,6 +16,12 @@ const DEFAULT_SIDEBAR_WIDTH = 280;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 520;
 
+const IMAGE_MODELS = [
+  { id: "gemini-3.1-flash-lite-image", name: "Flash Lite Image（低コスト）" },
+  { id: "gemini-nano-banana-2.1", name: "Nano Banana 2.1（標準）" },
+  { id: "gemini-nano-banana-3", name: "Nano Banana 3（高精度）" },
+] as const;
+
 const starters = [
   "訪問看護記録の書き方で、観察と評価を分けるコツを教えて",
   "この文章を読みやすく整える時の観点を3つ挙げて",
@@ -66,12 +72,15 @@ export default function ChatPage() {
   const [uploading, setUploading] = useState(false);
   const [driveError, setDriveError] = useState("");
   const [imageMode, setImageMode] = useState(false);
+  const [imageModelId, setImageModelId] = useState<string>(IMAGE_MODELS[0].id);
+  const [includePreviousImage, setIncludePreviousImage] = useState(false);
   const [deletingChatId, setDeletingChatId] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const sendAbortRef = useRef<AbortController | null>(null);
   const selectedModel = modelList?.models?.find(({ id }) => id === modelId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -120,8 +129,13 @@ export default function ChatPage() {
   useEffect(() => {
     return () => {
       resizeCleanupRef.current?.();
+      sendAbortRef.current?.abort();
     };
   }, []);
+
+  function cancelSending() {
+    sendAbortRef.current?.abort();
+  }
 
   function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
@@ -169,43 +183,108 @@ export default function ChatPage() {
     const text = (preset ?? input).trim();
     if (imageMode) {
       if (!text || sending || uploading) return;
-      setSending(true); setError("");
+      const previousMessages = messages;
+      const currentAttachments = attachments;
+      const pendingMessages: Message[] = [
+        ...previousMessages,
+        { role: "user", text, ...(currentAttachments.length ? { attachments: currentAttachments } : {}) },
+      ];
+      if (pendingMessages.length + 1 > 100) {
+        setError("この会話の上限です。「新しいチャット」から続けてください。");
+        return;
+      }
+      const controller = new AbortController();
+      sendAbortRef.current = controller;
+      setMessages(pendingMessages);
+      setInput("");
+      setAttachments([]);
+      setSending(true);
+      setError("");
+      let imageCompleted = false;
       try {
-        const currentAttachments = attachments;
+        const historyPayload = previousMessages.slice(-12).map((message) => ({
+          role: message.role,
+          text: message.text,
+          ...(includePreviousImage && message.attachments?.length ? { attachments: message.attachments } : {}),
+        }));
         const response = await fetch("/api/chat/image", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             prompt: text,
+            model: imageModelId,
+            includePreviousImage,
             ...(currentAttachments.length ? { attachments: currentAttachments } : {}),
+            ...(historyPayload.length ? { history: historyPayload } : {}),
           }),
         });
-        const result = await response.json() as { attachment?: DriveAttachment; model?: string; error?: string };
+        const result = await response.json() as { attachment?: DriveAttachment; model?: string; reply?: string; error?: string };
+        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
         if (!response.ok || !result.attachment) throw new Error(result.error || "画像を作成できませんでした。");
+        imageCompleted = true;
+        const selectedImageModelName = IMAGE_MODELS.find(({ id }) => id === (result.model || imageModelId))?.name ?? result.model ?? imageModelId;
         const completed: Message[] = [
-          ...messages,
-          { role: "user", text, ...(currentAttachments.length ? { attachments: currentAttachments } : {}) },
-          { role: "model", text: "画像を作成しました。", modelName: result.model || "gemini-nano-banana-3", attachments: [result.attachment] },
+          ...pendingMessages,
+          {
+            role: "model",
+            text: result.reply || "画像を作成しました。",
+            modelName: selectedImageModelName,
+            attachments: [result.attachment],
+          },
         ];
-        if (completed.length > 100) throw new Error("この会話の上限です。「新しいチャット」から続けてください。");
         const title = chatTitle || text.slice(0, 64);
-        const saved = await fetch("/api/drive/chats", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ id: activeChatId || undefined, title, messages: completed }) });
+        const saved = await fetch("/api/drive/chats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ id: activeChatId || undefined, title, messages: completed }),
+        });
         const savedResult = await saved.json() as { id?: string; error?: string };
-        if (!saved.ok || !savedResult.id) throw new Error(savedResult.error || "画像はできましたが、Driveへの履歴保存に失敗しました。");
-        setMessages(completed); setAttachments([]); setChatTitle(title); setActiveChatId(savedResult.id); setInput("");
+        if (!saved.ok || !savedResult.id) {
+          setMessages(completed);
+          setChatTitle(title);
+          throw new Error(savedResult.error || "画像はできましたが、Driveへの履歴保存に失敗しました。");
+        }
+        setMessages(completed);
+        setChatTitle(title);
+        setActiveChatId(savedResult.id);
         setChats((current) => [{ id: savedResult.id!, title, updatedAt: new Date().toISOString(), messages: completed }, ...current.filter((chat) => chat.id !== savedResult.id)]);
-      } catch (cause) { setError(cause instanceof Error ? cause.message : "画像を作成できませんでした。"); }
-      finally { setSending(false); inputRef.current?.focus(); }
+      } catch (cause) {
+        const isAborted = controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError");
+        if (isAborted && !imageCompleted) {
+          setMessages(previousMessages);
+          setInput(text);
+          setAttachments(currentAttachments);
+          setError("");
+        } else {
+          if (!imageCompleted) {
+            setMessages(previousMessages);
+            setInput(text);
+            setAttachments(currentAttachments);
+          }
+          setError(cause instanceof Error ? cause.message : "画像を作成できませんでした。");
+        }
+      } finally {
+        if (sendAbortRef.current === controller) sendAbortRef.current = null;
+        setSending(false);
+        inputRef.current?.focus();
+      }
       return;
     }
     if ((!text && !attachments.length) || sending || uploading || !selectedModel) return;
-    const nextMessages: Message[] = [...messages, { role: "user", text, ...(attachments.length ? { attachments } : {}) }];
+    const previousMessages = messages;
+    const currentAttachments = attachments;
+    const nextMessages: Message[] = [...previousMessages, { role: "user", text, ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }];
     if (nextMessages.length > 100) {
       setError("この会話の上限です。「新しい会話」から続けてください。");
       return;
     }
+    const controller = new AbortController();
+    sendAbortRef.current = controller;
     setMessages(nextMessages);
     setInput("");
+    setAttachments([]);
     setError("");
     setSending(true);
     let replyReceived = false;
@@ -230,9 +309,11 @@ export default function ChatPage() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({ messages: apiMessages, model: selectedModel.id }),
       });
       const result = await response.json() as { reply?: string; attachments?: DriveAttachment[]; error?: string };
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (!response.ok || !result.reply) throw new Error(result.error || "返答を受け取れませんでした。");
       replyReceived = true;
       const modelMessage: Message = {
@@ -242,9 +323,8 @@ export default function ChatPage() {
         ...(result.attachments?.length ? { attachments: result.attachments } : {}),
       };
       const completed = [...nextMessages, modelMessage];
-      const nextTitle = chatTitle || text.slice(0, 64) || attachments[0]?.name || "添付ファイルの相談";
+      const nextTitle = chatTitle || text.slice(0, 64) || currentAttachments[0]?.name || "添付ファイルの相談";
       setMessages(completed);
-      setAttachments([]);
       setChatTitle(nextTitle);
       const saved = await fetch("/api/drive/chats", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ id: activeChatId || undefined, title: nextTitle, messages: completed }) });
       const savedResult = await saved.json() as { id?: string; error?: string };
@@ -252,12 +332,22 @@ export default function ChatPage() {
       setActiveChatId(savedResult.id);
       setChats((current) => [{ id: savedResult.id!, title: nextTitle, updatedAt: new Date().toISOString(), messages: completed }, ...current.filter((chat) => chat.id !== savedResult.id)]);
     } catch (cause) {
-      if (!replyReceived) {
-        setMessages(messages);
+      const isAborted = controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError");
+      if (isAborted && !replyReceived) {
+        setMessages(previousMessages);
         setInput(text);
+        setAttachments(currentAttachments);
+        setError("");
+      } else {
+        if (!replyReceived) {
+          setMessages(previousMessages);
+          setInput(text);
+          setAttachments(currentAttachments);
+        }
+        setError(cause instanceof Error ? cause.message : "Vertex AIへ接続できませんでした。");
       }
-      setError(cause instanceof Error ? cause.message : "Vertex AIへ接続できませんでした。");
     } finally {
+      if (sendAbortRef.current === controller) sendAbortRef.current = null;
       setSending(false);
       inputRef.current?.focus();
     }
@@ -269,6 +359,7 @@ export default function ChatPage() {
     setActiveChatId("");
     setChatTitle("");
     setAttachments([]);
+    setIncludePreviousImage(false);
     setError("");
     setInput("");
     setMobileSidebarOpen(false);
@@ -281,6 +372,7 @@ export default function ChatPage() {
     setChatTitle(chat.title);
     setMessages(chat.messages);
     setAttachments([]);
+    setIncludePreviousImage(false);
     setError("");
     setInput("");
     setMobileSidebarOpen(false);
@@ -514,23 +606,38 @@ export default function ChatPage() {
             </button>
             <span className={styles.topbarTitle}>Vertex AI</span>
             <div className={styles.modelPill}>
-              <select
-                id="chat-model"
-                className={styles.modelSelect}
-                aria-label="使用モデル"
-                value={selectedModel?.id ?? ""}
-                onChange={(event) => setModelId(event.target.value)}
-                disabled={sending || !modelList?.models?.length}
-              >
-                {!modelList?.models?.length && (
-                  <option value="">{modelList ? "選択できるモデルなし" : "モデルを確認中…"}</option>
-                )}
-                {modelList?.models?.map(({ id, name }) => (
-                  <option key={id} value={id}>{name}</option>
-                ))}
-              </select>
+              {imageMode ? (
+                <select
+                  id="chat-image-model"
+                  className={styles.modelSelect}
+                  aria-label="画像作成モデル"
+                  value={imageModelId}
+                  onChange={(event) => setImageModelId(event.target.value)}
+                  disabled={sending}
+                >
+                  {IMAGE_MODELS.map(({ id, name }) => (
+                    <option key={id} value={id}>{name}</option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  id="chat-model"
+                  className={styles.modelSelect}
+                  aria-label="使用モデル"
+                  value={selectedModel?.id ?? ""}
+                  onChange={(event) => setModelId(event.target.value)}
+                  disabled={sending || !modelList?.models?.length}
+                >
+                  {!modelList?.models?.length && (
+                    <option value="">{modelList ? "選択できるモデルなし" : "モデルを確認中…"}</option>
+                  )}
+                  {modelList?.models?.map(({ id, name }) => (
+                    <option key={id} value={id}>{name}</option>
+                  ))}
+                </select>
+              )}
             </div>
-            {modelList && (
+            {!imageMode && modelList && (
               <button
                 className={styles.reloadButton}
                 type="button"
@@ -605,12 +712,16 @@ export default function ChatPage() {
                 <article className={styles.messageModel}>
                   <SparkleIcon pulsing size={26} />
                   <div className={styles.modelBody}>
-                    <p className={styles.modelName}>Vertex AI</p>
+                    <p className={styles.modelName}>
+                      {imageMode
+                        ? (IMAGE_MODELS.find(({ id }) => id === imageModelId)?.name ?? imageModelId)
+                        : (selectedModel?.name ?? "Vertex AI")}
+                    </p>
                     <div className={styles.typing}>
                       <span className={styles.typingDot} />
                       <span className={styles.typingDot} />
                       <span className={styles.typingDot} />
-                      <span>考えています…</span>
+                      <span>{imageMode ? "画像を作成しています…" : "考えています…"}</span>
                     </div>
                   </div>
                 </article>
@@ -693,16 +804,41 @@ export default function ChatPage() {
                 >
                   {imageMode ? "← テキストに戻る" : "✦ 画像を作成"}
                 </button>
+                {imageMode && (
+                  <button
+                    className={`${styles.toolButton}${includePreviousImage ? ` ${styles.toolButtonActive}` : ""}`}
+                    type="button"
+                    aria-pressed={includePreviousImage}
+                    title="直前に作成した画像データを送って修正・踏襲します（OFFなら画像入力トークンを節約できます）"
+                    onClick={() => setIncludePreviousImage((current) => !current)}
+                    disabled={sending || uploading}
+                  >
+                    {includePreviousImage ? "✓ 前の画像を引き継ぐ" : "前の画像を引き継ぐ"}
+                  </button>
+                )}
                 <span className={styles.charCount}>{input.length.toLocaleString("ja-JP")} / 50,000</span>
               </div>
-              <button
-                className={styles.sendButton}
-                type="submit"
-                aria-label={imageMode ? "画像を作成" : "送信"}
-                disabled={sending || uploading || !input.trim() || (!imageMode && !selectedModel)}
-              >
-                {sending ? <span className={styles.sendSpinner} /> : "↑"}
-              </button>
+              {sending ? (
+                <button
+                  className={styles.stopButton}
+                  type="button"
+                  onClick={cancelSending}
+                  aria-label="回答の作成を停止"
+                  title="停止"
+                >
+                  <span className={styles.stopRing} aria-hidden="true" />
+                  <span className={styles.stopSquare} aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  className={styles.sendButton}
+                  type="submit"
+                  aria-label={imageMode ? "画像を作成" : "送信"}
+                  disabled={uploading || (!input.trim() && (imageMode || !attachments.length)) || (!imageMode && !selectedModel)}
+                >
+                  ↑
+                </button>
+              )}
             </div>
           </form>
           <p className={styles.disclaimer}>

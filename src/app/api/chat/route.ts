@@ -118,8 +118,10 @@ export async function POST(request: NextRequest) {
       config: {
         systemInstruction: CHAT_FILE_SYSTEM_INSTRUCTION,
         maxOutputTokens: 8192,
+        abortSignal: request.signal,
       },
     });
+    if (request.signal.aborted) return new Response(null, { status: 499 });
     const rawReply = response.text?.trim();
     if (!rawReply) throw new Error("Empty model response");
 
@@ -142,6 +144,7 @@ export async function POST(request: NextRequest) {
 
     const generatedAttachments: DriveAttachment[] = [];
     for (const spec of files) {
+      if (request.signal.aborted) return new Response(null, { status: 499 });
       const built = await buildGeneratedFile(spec);
       const file = new File([built.bytes as BlobPart], built.name, { type: built.mimeType });
       generatedAttachments.push(await uploadDriveAttachment(uploadToken, file));
@@ -152,6 +155,7 @@ export async function POST(request: NextRequest) {
       { headers: { "Cache-Control": "no-store, private" } },
     );
   } catch (error) {
+    if (request.signal.aborted) return new Response(null, { status: 499 });
     if (error instanceof ChatAttachmentError) return NextResponse.json({ error: error.message }, { status: 400, headers });
     return NextResponse.json(
       { error: "Vertex AIから返答を取得できませんでした。モデル、リージョン、APIキーの設定を確認してください。" },
